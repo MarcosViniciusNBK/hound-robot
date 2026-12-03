@@ -675,10 +675,11 @@ function renderRiskAndCalibration(rules, bt, buckets) {
     `Comissão ${r.commission_pct ?? 5}%`,
     `Spread +${r.spread_pct ?? 5}% + ${r.slippage_ticks ?? 1} tick`,
     `Odd ${r.min_lay_odds ?? 2.8}–${r.max_lay_odds ?? 12}`,
+    r.avg_overround_pct != null ? `Overround 6g ${r.avg_overround_pct}%` : null,
     `Drawdown -${fmtBRL(b.max_drawdown_brl ?? 0)} (${b.max_drawdown_pct ?? 0}%)`,
     `Profit Factor ${b.profit_factor ?? 0}`,
     `Expectativa ${fmtBRL(b.expectancy_brl ?? 0, true)}`,
-  ].forEach((txt) => bar.appendChild(node("span", "", txt)));
+  ].filter(Boolean).forEach((txt) => bar.appendChild(node("span", "", txt)));
 
   const calBody = byId("calibrationBody");
   calBody.replaceChildren();
@@ -729,6 +730,8 @@ function renderOverview(data) {
   if (!state.bankrollInitialized) {
     byId("cfgBankrollStart").value = String(startBankroll);
     byId("cfgLayStake").value = String(layStake);
+    if (byId("evBankroll")) byId("evBankroll").value = String(paper.current_bankroll ?? startBankroll);
+    updateBackEvCalculator();
     state.bankrollInitialized = true;
   }
 
@@ -1260,7 +1263,11 @@ byId("btnRunSim").addEventListener("click", async () => {
   winCell.appendChild(makeTrapBadge(data.probable_winner.trap_number));
   winCell.appendChild(node("strong", "", data.probable_winner.dog_name));
   winBox.appendChild(winCell);
-  winBox.appendChild(node("span", "sub-line mono", `${data.probable_winner.win_prob_pct}% vitória · Fair ${data.probable_winner.fair_odds}`));
+  const favOdds = Number(data.probable_winner.decimal_odds || 0);
+  const favEvTxt = favOdds > 1.01
+    ? ` · Back EV ${(((Number(data.probable_winner.win_prob_pct) / 100) * favOdds - 1) * 100).toFixed(1)}%`
+    : "";
+  winBox.appendChild(node("span", "sub-line mono", `${data.probable_winner.win_prob_pct}% vitória · Fair ${data.probable_winner.fair_odds}${favEvTxt}`));
 
   grid.appendChild(layBox);
   grid.appendChild(winBox);
@@ -1322,6 +1329,49 @@ byId("searchInput").addEventListener("input", (e) => {
   renderRaces();
 });
 
+function updateBackEvCalculator() {
+  const oddEl = byId("evHouseOdd");
+  const probEl = byId("evProbPct");
+  const bankEl = byId("evBankroll");
+  const tagEl = byId("evVerdictTag");
+  const fairEl = byId("evFairOddOut");
+  const evEl = byId("evPctOut");
+  const kellyEl = byId("evKellyStakeOut");
+  if (!oddEl || !probEl || !bankEl) return;
+
+  const odd = parseFloat(oddEl.value);
+  const probPct = parseFloat(probEl.value);
+  const bank = parseFloat(bankEl.value) || 0;
+  if (!Number.isFinite(odd) || odd <= 1.01 || !Number.isFinite(probPct) || probPct <= 0 || probPct >= 100) {
+    tagEl.className = "tag mono";
+    tagEl.textContent = "Inválido";
+    fairEl.textContent = "Fair Odd: —";
+    evEl.textContent = "EV: —";
+    kellyEl.textContent = "Kelly 1/4: —";
+    return;
+  }
+
+  const p = probPct / 100.0;
+  const fair = 1.0 / p;
+  const ev = p * odd - 1.0;
+  const evPct = ev * 100.0;
+  const fullKelly = ev > 0 ? ev / (odd - 1.0) : 0.0;
+  const qKelly = Math.min(0.05, fullKelly * 0.25); // cap 5% bankroll per bet
+  const recStake = Math.max(0.0, bank * qKelly);
+
+  tagEl.className = `tag mono ${ev > 0.02 ? "tag-green" : ev > 0 ? "tag-amber" : "tag-red"}`;
+  tagEl.textContent = ev > 0.02 ? "+EV Valor" : ev > 0 ? "Margem Fina" : "Sem Valor";
+  fairEl.textContent = `Fair Odd: ${fair.toFixed(2)}`;
+  evEl.textContent = `EV: ${evPct >= 0 ? "+" : ""}${evPct.toFixed(1)}%`;
+  kellyEl.textContent = `Kelly 1/4: ${fmtBRL(recStake)} (${(qKelly * 100).toFixed(2)}%)`;
+}
+
+["evHouseOdd", "evProbPct", "evBankroll"].forEach((id) => {
+  const el = byId(id);
+  if (el) el.addEventListener("input", updateBackEvCalculator);
+});
+
 buildSimulatorGrid();
+updateBackEvCalculator();
 connectWebSocket();
 refreshAll();
