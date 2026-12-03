@@ -400,3 +400,110 @@ def test_study_coordinator_recovers_if_db_logging_fails(tmp_path: Path, monkeypa
     assert res["status"] == "error"
     assert coord.state["running"] is False
     assert coord.state["phase"] == "error"
+
+
+def test_min_odds_handicap_and_void_settlement(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    import numpy as np
+    from app.db import get_conn
+    from app.features import FEATURE_NAMES, RunnerSample
+    from app.lay_engine import evaluate_lay_entry
+
+    # 1) evaluate_lay_entry must reject Handicap races and odds below settings.min_lay_odds
+    feats = np.zeros(len(FEATURE_NAMES))
+    feats[FEATURE_NAMES.index("prior_runs")] = 5.0
+    hp_sample = RunnerSample(
+        race_id=1, race_dt="2026-12-03 18:00:00", iso_date="2026-12-03",
+        track_name="Nottingham", race_number=1, trap_number=3, dog_id=101,
+        dog_name="HpDog", decimal_odds=4.5, result_position=2, is_winner=0,
+        features=feats, summary={}, race_distance=500.0, race_class="HP", race_handicap=1,
+    )
+    ok_hp, *_ = evaluate_lay_entry(hp_sample, 0.14, 4.5, 2.0, 100.0)
+    assert ok_hp is False
+
+    low_odd_sample = RunnerSample(
+        race_id=2, race_dt="2026-12-03 18:10:00", iso_date="2026-12-03",
+        track_name="Nottingham", race_number=2, trap_number=3, dog_id=102,
+        dog_name="FavDog", decimal_odds=2.2, result_position=2, is_winner=0,
+        features=feats, summary={}, race_distance=480.0, race_class="A1", race_handicap=0,
+    )
+    ok_low, *_ = evaluate_lay_entry(low_odd_sample, 0.14, 2.2, 2.0, 100.0)
+    assert ok_low is False
+
+    # 2) Live settlement must VOID bets when SP > max_lay_odds (never credit fake ESTIMADA wins)
+    future_dt = datetime.now(timezone.utc) + timedelta(hours=2)
+    future_date_uk = future_dt.strftime("%d/%m/%Y")
+    future_time_str = future_dt.strftime("%H:%M:%S")
+
+    db_file = tmp_path / "test_void.db"
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "db_path", db_file)
+    monkeypatch.setattr(settings, "models_dir", models_dir)
+
+    init_db(db_file)
+    for idx, day in enumerate(["20/11/2026", "21/11/2026", "22/11/2026"], start=1):
+        store_meeting_payload(db_file, _make_synthetic_meeting(800 + idx, day, n_races=6))
+
+    upcoming_meeting = {
+        "meetingId": 899,
+        "meetingDate": future_date_uk,
+        "trackName": "Nottingham",
+        "races": [
+            {
+                "raceId": 89901,
+                "raceTime": future_time_str,
+                "raceDate": future_date_uk,
+                "raceNumber": "1",
+                "raceType": "Flat",
+                "raceClass": "A1",
+                "raceDistance": 480.0,
+                "traps": [
+                    {"trapNumber": str(t), "dogId": 1000 + t, "dogName": f"Hound_{t}", "trainerName": f"Trainer_{t}"}
+                    for t in range(1, 7)
+                ],
+            }
+        ],
+    }
+    store_meeting_payload(db_file, upcoming_meeting)
+    samples, _ = build_chronological_dataset(db_file)
+    bundle = train_and_evaluate(db_file, samples)
+    probs = walk_forward_out_of_sample_probs(samples, model_name=bundle.model_name)
+    res1 = persist_predictions_and_paper_bets(db_file, samples, probs, bundle.model_run_id)
+    assert res1["pending_bets"] == 1
+
+    with get_conn(db_file) as conn:
+        pending = conn.execute("SELECT trap_number FROM paper_bets WHERE race_id = 89901").fetchone()
+    locked_trap = int(pending["trap_number"])
+
+    completed_traps = []
+    for t in range(1, 7):
+        is_locked = t == locked_trap
+        completed_traps.append(
+            {
+                "trapNumber": str(t),
+                "dogId": 1000 + t,
+                "dogName": f"Hound_{t}",
+                "trainerName": f"Trainer_{t}",
+                # Give locked runner a 20/1 (21.0) SP > max_lay_odds ceiling (12.0)
+                "SP": "20/1" if is_locked else "4/1",
+                "resultPriceNumerator": 20 if is_locked else 4,
+                "resultPriceDenominator": 1,
+                "resultPosition": 1 if (t == 1 and not is_locked) else (2 if is_locked else t),
+                "resultSectionalTime": "4.50",
+                "resultRunTime": "29.00",
+                "resultAdjustedTime": "29.00",
+            }
+        )
+    upcoming_meeting["races"][0]["traps"] = completed_traps
+    store_meeting_payload(db_file, upcoming_meeting)
+
+    samples2, _ = build_chronological_dataset(db_file)
+    probs2 = walk_forward_out_of_sample_probs(samples2, model_name=bundle.model_name)
+    res2 = persist_predictions_and_paper_bets(db_file, samples2, probs2, bundle.model_run_id)
+    assert res2["virtual_bankroll"] == res2["bankroll_start"]
+
+    with get_conn(db_file) as conn:
+        settled = conn.execute("SELECT status, pnl FROM paper_bets WHERE race_id = 89901").fetchone()
+    assert settled["status"] == "VOID_LAY"
+    assert float(settled["pnl"]) == 0.0

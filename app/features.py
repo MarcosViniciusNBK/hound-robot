@@ -95,6 +95,7 @@ class RunnerSample:
     summary: dict[str, Any]
     race_distance: float | None = None
     race_class: str | None = None
+    race_handicap: int = 0
 
 
 class RollingState:
@@ -342,6 +343,7 @@ class RollingState:
                     summary=summ,
                     race_distance=race_meta.get("race_distance"),
                     race_class=race_meta.get("race_class"),
+                    race_handicap=int(race_meta.get("race_handicap") or 0),
                 )
             )
         return samples
@@ -365,7 +367,7 @@ def build_chronological_dataset(db_path: Path) -> tuple[list[RunnerSample], Roll
         race_rows = conn.execute(
             """
             SELECT race_id, race_dt, iso_date, track_name, race_number,
-                   race_distance, race_class, is_completed
+                   race_distance, race_class, COALESCE(race_handicap, 0) AS race_handicap, is_completed
             FROM races
             ORDER BY race_dt ASC, race_id ASC
             """

@@ -674,6 +674,7 @@ function renderRiskAndCalibration(rules, bt, buckets) {
   [
     `Comissão ${r.commission_pct ?? 5}%`,
     `Spread +${r.spread_pct ?? 5}% + ${r.slippage_ticks ?? 1} tick`,
+    `Odd ${r.min_lay_odds ?? 2.8}–${r.max_lay_odds ?? 12}`,
     `Drawdown -${fmtBRL(b.max_drawdown_brl ?? 0)} (${b.max_drawdown_pct ?? 0}%)`,
     `Profit Factor ${b.profit_factor ?? 0}`,
     `Expectativa ${fmtBRL(b.expectancy_brl ?? 0, true)}`,
@@ -994,6 +995,9 @@ function renderRaces() {
     } else if (pb && pb.status === "PENDING") {
       tdPnl.appendChild(node("span", "", fmtBRL(pb.stake)));
       tdPnl.appendChild(node("div", "sub-line", `Risco ${fmtBRL(pb.liability)}`));
+    } else if (pb && pb.status === "VOID_LAY") {
+      tdPnl.appendChild(node("span", "sub-line", "R$ 0,00"));
+      tdPnl.appendChild(node("div", "sub-line", "Anulada"));
     } else {
       tdPnl.appendChild(node("span", "sub-line", "—"));
     }

@@ -52,8 +52,8 @@ class AdaptiveContextTracker:
 
     def __init__(
         self,
-        min_samples: int = 45,
-        min_roi_pct: float = -12.0,
+        min_samples: int = 40,
+        min_roi_pct: float = -10.0,
         window_size: int = 75,
         cooldown_skips: int = 20,
     ) -> None:

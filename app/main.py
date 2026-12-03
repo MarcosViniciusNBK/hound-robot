@@ -468,6 +468,8 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "commission_pct": round(settings.exchange_commission * 100.0, 1),
             "spread_pct": round(settings.lay_spread_pct * 100.0, 1),
             "slippage_ticks": settings.lay_slippage_ticks,
+            "min_lay_odds": settings.min_lay_odds,
+            "max_lay_odds": settings.max_lay_odds,
             "max_risk_pct": round(settings.max_risk_pct_bankroll * 100.0, 1),
             "min_prior_runs": settings.min_prior_runs_for_bet,
             "exchange_entries_count": exchange_entries_count,

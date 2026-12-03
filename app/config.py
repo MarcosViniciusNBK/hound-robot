@@ -27,6 +27,7 @@ class Settings:
     exchange_commission: float = 0.05
     lay_spread_pct: float = 0.05
     lay_slippage_ticks: int = 1
+    min_lay_odds: float = 2.80
     max_lay_odds: float = 12.0
     max_risk_pct_bankroll: float = 0.15
     min_prior_runs_for_bet: int = 2

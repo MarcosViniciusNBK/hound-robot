@@ -101,12 +101,22 @@ def evaluate_lay_entry(
     Apply disciplined +EV, experience, and bankroll risk management filters.
     Returns (should_enter, final_stake, liability, ev_brl, skip_reason).
     """
+    cls_up = (sample.race_class or "").strip().upper()
+    if sample.race_handicap or cls_up.startswith("HP") or "HANDICAP" in cls_up:
+        return False, 0.0, 0.0, 0.0, "Páreo Handicap (HP) ignorado"
+
     prior_runs = int(sample.features[_IDX["prior_runs"]])
     if prior_runs < settings.min_prior_runs_for_bet:
         return False, 0.0, 0.0, 0.0, f"Histórico curto (<{settings.min_prior_runs_for_bet} corridas)"
 
-    if lay_odds > settings.max_lay_odds or lay_odds < 1.05:
-        return False, 0.0, 0.0, 0.0, f"Odd {lay_odds:.2f} fora do teto ({settings.max_lay_odds:.1f})"
+    if lay_odds < settings.min_lay_odds or lay_odds > settings.max_lay_odds:
+        return (
+            False,
+            0.0,
+            0.0,
+            0.0,
+            f"Odd {lay_odds:.2f} fora da faixa ({settings.min_lay_odds:.1f}–{settings.max_lay_odds:.1f})",
+        )
 
     min_ev = settings.min_ev_per_unit if min_ev_override is None else min_ev_override
     max_risk_pct = (
@@ -159,8 +169,14 @@ def select_lay_candidate(
     valid_odds_pool = [
         (s, p)
         for s, p in preferred_pool
-        if s.decimal_odds is not None and 1.05 <= s.decimal_odds <= settings.max_lay_odds
+        if s.decimal_odds is not None and settings.min_lay_odds <= s.decimal_odds <= settings.max_lay_odds
     ]
+    if not valid_odds_pool:
+        valid_odds_pool = [
+            (s, p)
+            for s, p in preferred_pool
+            if s.decimal_odds is not None and 1.05 <= s.decimal_odds <= settings.max_lay_odds
+        ]
     if valid_odds_pool:
         return max(
             valid_odds_pool,
@@ -405,7 +421,10 @@ def persist_predictions_and_paper_bets(
             )
 
         # 1) Conservative historical out-of-sample backtest (post-warmup)
-        if has_winner and race_idx >= warmup_cutoff:
+        has_valid_bt_pos = (
+            lay_candidate.result_position is not None and lay_candidate.result_position > 0
+        )
+        if has_winner and has_valid_bt_pos and race_idx >= warmup_cutoff:
             ex_odds = ex_odds_map.get((race_id, lay_candidate.trap_number))
             if ex_odds is not None or lay_candidate.decimal_odds is not None:
                 sim_odds, _ = realistic_exchange_lay_odds(
@@ -477,39 +496,66 @@ def persist_predictions_and_paper_bets(
         # 2) Live R$ Test Bankroll (ONLY bets locked before race ran!)
         if has_winner and locked is not None:
             ex_odds = ex_odds_map.get((race_id, lay_candidate.trap_number))
-            if ex_odds is not None:
+            has_valid_finish = (
+                lay_candidate.result_position is not None and lay_candidate.result_position > 0
+            )
+            bet_stake = float(locked["stake"])
+            if not has_valid_finish:
+                used_odds = float(locked["lay_odds"])
+                odds_src = locked.get("odds_source") or "ESTIMADA_CONSERVADORA"
+                liability = 0.0
+                status = "VOID_LAY"
+                pnl = 0.0
+                err = "Non-runner / sem posição oficial (anulada)"
+            elif ex_odds is not None:
                 used_odds, odds_src = realistic_exchange_lay_odds(
                     None, float(locked["win_prob"]), exchange_lay_odds=ex_odds
                 )
+                liability = round(bet_stake * (used_odds - 1.0), 2)
+                if lay_candidate.is_winner == 0:
+                    status = "WON_LAY"
+                    pnl = round(bet_stake * (1.0 - commission), 2)
+                    live_won_amount += pnl
+                    err = None
+                else:
+                    status = "LOST_LAY"
+                    pnl = -liability
+                    live_lost_amount += liability
+                    err = diagnose_lay_error(lay_candidate, float(locked["win_prob"]))
             elif lay_candidate.decimal_odds is not None and 1.05 <= lay_candidate.decimal_odds <= settings.max_lay_odds:
                 used_odds, odds_src = realistic_exchange_lay_odds(
                     lay_candidate.decimal_odds, float(locked["win_prob"])
                 )
+                liability = round(bet_stake * (used_odds - 1.0), 2)
+                if lay_candidate.is_winner == 0:
+                    status = "WON_LAY"
+                    pnl = round(bet_stake * (1.0 - commission), 2)
+                    live_won_amount += pnl
+                    err = None
+                else:
+                    status = "LOST_LAY"
+                    pnl = -liability
+                    live_lost_amount += liability
+                    err = diagnose_lay_error(lay_candidate, float(locked["win_prob"]))
             else:
+                # Without Exchange feed, void if SP is missing or exceeded max_lay_odds ceiling
                 used_odds = float(locked["lay_odds"])
                 odds_src = locked.get("odds_source") or "ESTIMADA_CONSERVADORA"
+                liability = 0.0
+                status = "VOID_LAY"
+                pnl = 0.0
+                err = "SP ausente ou acima do teto máximo (anulada)"
 
-            bet_stake = float(locked["stake"])
-            liability = round(bet_stake * (used_odds - 1.0), 2)
-            if lay_candidate.is_winner == 0:
-                status = "WON_LAY"
-                pnl = round(bet_stake * (1.0 - commission), 2)
-                live_won_amount += pnl
-                err = None
-            else:
-                status = "LOST_LAY"
-                pnl = -liability
-                live_lost_amount += liability
-                err = diagnose_lay_error(lay_candidate, float(locked["win_prob"]))
-            live_bankroll = round(live_bankroll + pnl, 2)
-            tracker.record_outcome(
-                lay_candidate,
-                used_odds,
-                float(locked["win_prob"]),
-                liability,
-                pnl,
-                is_lay_win=(lay_candidate.is_winner == 0),
-            )
+            if status in ("WON_LAY", "LOST_LAY"):
+                live_bankroll = round(live_bankroll + pnl, 2)
+                tracker.record_outcome(
+                    lay_candidate,
+                    used_odds,
+                    float(locked["win_prob"]),
+                    liability,
+                    pnl,
+                    is_lay_win=(lay_candidate.is_winner == 0),
+                )
             live_settled_rows.append(
                 (
                     race_id,

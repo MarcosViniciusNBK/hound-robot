@@ -247,7 +247,7 @@ def evaluate_predictions(
 
         if lay_pick.decimal_odds is not None:
             sim_odds, _ = realistic_exchange_lay_odds(lay_pick.decimal_odds, lay_win_p)
-            if 1.05 <= sim_odds <= max_lay_odds:
+            if settings.min_lay_odds <= sim_odds <= max_lay_odds:
                 liability = stake * (sim_odds - 1.0)
                 total_risked += liability
                 if lay_pick.is_winner == 0:
