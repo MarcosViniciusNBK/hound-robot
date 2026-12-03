@@ -221,6 +221,18 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
         ex_cnt_row = conn.execute(
             "SELECT COUNT(*) AS c FROM entries WHERE exchange_lay_odds IS NOT NULL"
         ).fetchone()
+        overround_row = conn.execute(
+            """
+            SELECT AVG(s) AS avg_ov FROM (
+                SELECT SUM(1.0 / e.decimal_odds) AS s
+                FROM races r
+                JOIN entries e ON e.race_id = r.race_id
+                WHERE r.is_completed = 1 AND r.active_runners = 6 AND e.decimal_odds > 1.05
+                GROUP BY r.race_id
+                HAVING COUNT(*) = 6
+            )
+            """
+        ).fetchone()
 
         error_rows = conn.execute(
             """
@@ -355,6 +367,11 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
     except Exception:
         adaptive_learning = {}
     exchange_entries_count = int(ex_cnt_row["c"] or 0) if ex_cnt_row else 0
+    avg_overround_pct = (
+        round(float(overround_row["avg_ov"]) * 100.0, 1)
+        if overround_row and overround_row["avg_ov"] is not None
+        else None
+    )
 
     latest_model_dict = None
     feature_importances: list[dict[str, Any]] = []
@@ -472,6 +489,7 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "max_lay_odds": settings.max_lay_odds,
             "max_risk_pct": round(settings.max_risk_pct_bankroll * 100.0, 1),
             "min_prior_runs": settings.min_prior_runs_for_bet,
+            "avg_overround_pct": avg_overround_pct,
             "exchange_entries_count": exchange_entries_count,
             "betfair_hist_dir": str(settings.betfair_hist_dir),
         },

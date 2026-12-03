@@ -78,6 +78,7 @@
             <span class="ws-dot" aria-hidden="true"></span>
             <span id="wsLabel">Offline</span>
           </span>
+          <span class="tag mono hide-xs">Lab Lay</span>
         </div>
 
         <div class="topbar-group">
@@ -444,6 +445,32 @@
             <div id="simRunnersGrid" class="sim-grid"></div>
             <button id="btnRunSim" type="button" class="btn btn-primary btn-sm">Calcular probabilidades</button>
             <div id="simResultBox" class="sim-result" aria-live="polite"></div>
+          </section>
+
+          <section class="surface">
+            <div class="surface-head">
+              <h2>Calculadora Back (+EV · .bet.br)</h2>
+              <span id="evVerdictTag" class="tag mono">—</span>
+            </div>
+            <div class="sim-meta">
+              <div>
+                <label for="evHouseOdd">Odd na casa (.bet.br)</label>
+                <input type="number" id="evHouseOdd" step="0.01" min="1.01" value="2.35" />
+              </div>
+              <div>
+                <label for="evProbPct">Probabilidade real (%)</label>
+                <input type="number" id="evProbPct" step="0.5" min="1" max="99" value="46" />
+              </div>
+              <div>
+                <label for="evBankroll">Banca ref. (R$)</label>
+                <input type="number" id="evBankroll" step="10" min="10" value="100" />
+              </div>
+            </div>
+            <div class="inline-metrics mono ev-result-strip" aria-live="polite">
+              <span id="evFairOddOut">Fair Odd: 2.17</span>
+              <span id="evPctOut">EV: +8.1%</span>
+              <span id="evKellyStakeOut">Kelly 1/4: R$ 6,00 (6,0%)</span>
+            </div>
           </section>
 
           <section class="surface">

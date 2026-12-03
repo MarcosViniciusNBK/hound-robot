@@ -976,6 +976,11 @@ input[type="number"] {
 
 .sim-result { margin-top: 14px; }
 
+.ev-result-strip {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .sim-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
