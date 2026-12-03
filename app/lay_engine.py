@@ -169,14 +169,8 @@ def select_lay_candidate(
     valid_odds_pool = [
         (s, p)
         for s, p in preferred_pool
-        if s.decimal_odds is not None and settings.min_lay_odds <= s.decimal_odds <= settings.max_lay_odds
+        if s.decimal_odds is not None and 1.05 <= s.decimal_odds <= settings.max_lay_odds
     ]
-    if not valid_odds_pool:
-        valid_odds_pool = [
-            (s, p)
-            for s, p in preferred_pool
-            if s.decimal_odds is not None and 1.05 <= s.decimal_odds <= settings.max_lay_odds
-        ]
     if valid_odds_pool:
         return max(
             valid_odds_pool,
