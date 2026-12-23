@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -288,3 +289,60 @@ def log_study_event(
         "message": message,
         "meta": meta or {},
     }
+
+
+def prune_database_bloat(
+    db_path: Path,
+    keep_logs: int = 2000,
+    keep_model_importances: int = 100,
+) -> dict[str, int]:
+    """Trim unbounded study_logs and historical feature JSON blobs to keep DB lean."""
+    with get_conn(db_path) as conn:
+        del_logs = conn.execute(
+            """
+            DELETE FROM study_logs
+            WHERE id NOT IN (SELECT id FROM study_logs ORDER BY id DESC LIMIT ?)
+            """,
+            (max(1, keep_logs),),
+        ).rowcount
+        trimmed_models = conn.execute(
+            """
+            UPDATE model_runs
+            SET feature_importances_json = '[]'
+            WHERE feature_importances_json != '[]'
+              AND id NOT IN (SELECT id FROM model_runs ORDER BY id DESC LIMIT ?)
+            """,
+            (max(1, keep_model_importances),),
+        ).rowcount
+    return {"logs_deleted": int(del_logs or 0), "models_trimmed": int(trimmed_models or 0)}
+
+
+def export_compressed_backup(db_path: Path, gz_path: Path) -> int:
+    """Create a VACUUMed atomic SQLite backup compressed with gzip -9."""
+    tmp_db = gz_path.with_name(f"{gz_path.name}.db.tmp")
+    tmp_gz = gz_path.with_name(f"{gz_path.name}.tmp")
+    try:
+        src = sqlite3.connect(db_path, timeout=30.0)
+        dst = sqlite3.connect(tmp_db)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+
+        # Compact free pages on the isolated snapshot without locking the live DB
+        comp = sqlite3.connect(tmp_db)
+        try:
+            comp.execute("VACUUM")
+            comp.commit()
+        finally:
+            comp.close()
+
+        with tmp_db.open("rb") as f_in, gzip.open(tmp_gz, "wb", compresslevel=9) as f_out:
+            while chunk := f_in.read(1024 * 1024):
+                f_out.write(chunk)
+        tmp_gz.replace(gz_path)
+        return int(gz_path.stat().st_size)
+    finally:
+        tmp_db.unlink(missing_ok=True)
+        tmp_gz.unlink(missing_ok=True)

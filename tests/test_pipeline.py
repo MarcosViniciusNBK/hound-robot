@@ -507,3 +507,38 @@ def test_min_odds_handicap_and_void_settlement(tmp_path: Path, monkeypatch) -> N
         settled = conn.execute("SELECT status, pnl FROM paper_bets WHERE race_id = 89901").fetchone()
     assert settled["status"] == "VOID_LAY"
     assert float(settled["pnl"]) == 0.0
+
+
+def test_prune_and_compressed_backup_restore(tmp_path: Path, monkeypatch) -> None:
+    from app.db import export_compressed_backup, get_conn, log_study_event, prune_database_bloat
+    from scripts.entrypoint import _restore_db_from_gz_if_missing
+
+    db_file = tmp_path / "hound_robot.db"
+    monkeypatch.setattr(settings, "db_path", db_file)
+    init_db(db_file)
+
+    for i in range(15):
+        log_study_event(db_file, f"2026-12-23T00:00:{i:02d}Z", "INFO", "coleta", f"msg-{i}", {"idx": i})
+
+    pruned = prune_database_bloat(db_file, keep_logs=5, keep_model_importances=5)
+    assert pruned["logs_deleted"] == 10
+
+    gz_file = tmp_path / "hound_robot.db.gz"
+    gz_size = export_compressed_backup(db_file, gz_file)
+    assert gz_size > 0 and gz_file.exists()
+
+    with get_conn(db_file) as conn:
+        cnt = conn.execute("SELECT COUNT(*) FROM study_logs").fetchone()[0]
+    assert cnt == 5
+
+    # Copying .db.gz to a fresh directory without .db and invoking startup restore must recreate the SQLite DB
+    import shutil
+    restore_dir = tmp_path / "restored"
+    restore_dir.mkdir()
+    shutil.copy2(gz_file, restore_dir / "hound_robot.db.gz")
+    _restore_db_from_gz_if_missing(restore_dir)
+    restored_db = restore_dir / "hound_robot.db"
+    assert restored_db.exists() and restored_db.stat().st_size > 0
+    with get_conn(restored_db) as conn:
+        restored_cnt = conn.execute("SELECT COUNT(*) FROM study_logs").fetchone()[0]
+    assert restored_cnt == 5

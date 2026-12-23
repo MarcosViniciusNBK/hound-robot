@@ -16,7 +16,14 @@ from pydantic import BaseModel, Field
 
 from app.betfair_hist import import_betfair_directory
 from app.config import BASE_DIR, settings
-from app.db import get_bankroll_config, get_conn, init_db, save_bankroll_config
+from app.db import (
+    export_compressed_backup,
+    get_bankroll_config,
+    get_conn,
+    init_db,
+    prune_database_bloat,
+    save_bankroll_config,
+)
 from app.features import build_chronological_dataset
 from app.lay_engine import (
     compute_lay_ev,
@@ -674,9 +681,11 @@ def get_races(
 
 @app.post("/api/admin/checkpoint")
 def checkpoint_sqlite() -> dict[str, Any]:
-    """Flush SQLite WAL safely before daily git backup commits."""
+    """Prune old log bloat, flush WAL, and export compressed backup before git commits."""
+    prune_database_bloat(settings.db_path)
     with get_conn(settings.db_path) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    export_compressed_backup(settings.db_path, settings.db_path.with_name("hound_robot.db.gz"))
     return {"ok": True}
 
 

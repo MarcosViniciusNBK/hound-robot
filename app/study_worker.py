@@ -9,7 +9,7 @@ from fastapi import WebSocket
 
 from app.betfair_hist import import_betfair_directory
 from app.config import settings
-from app.db import get_conn, log_study_event
+from app.db import get_conn, log_study_event, prune_database_bloat
 from app.features import build_chronological_dataset
 from app.gbgb_client import (
     GBGBClient,
@@ -234,6 +234,15 @@ class StudyCoordinator:
             f" | Autoaprendizado: {al.get('blocked_contexts_count', 0)} perfis bloqueados, "
             f"{al.get('races_protected_count', 0)} corridas evitadas"
         )
+        compact_meta = {
+            "races_predicted": summary.get("races_predicted"),
+            "upcoming_races": summary.get("upcoming_races"),
+            "lay_accuracy_pct": summary.get("lay_accuracy_pct"),
+            "virtual_bankroll": summary.get("virtual_bankroll"),
+            "model_run_id": summary.get("model_run_id"),
+            "blocked_contexts_count": al.get("blocked_contexts_count", 0),
+            "races_protected_count": al.get("races_protected_count", 0),
+        }
         self._log_sync(
             "SUCCESS",
             "previsao",
@@ -243,8 +252,12 @@ class StudyCoordinator:
                 f"Lay acertou {summary['lay_accuracy_pct']}% | "
                 f"Banca: R$ {summary['virtual_bankroll']:.2f}{al_msg}"
             ),
-            meta=summary,
+            meta=compact_meta,
         )
+        try:
+            prune_database_bloat(settings.db_path)
+        except Exception as exc:
+            print(f"[study_worker] prune warning: {exc}", file=sys.stderr, flush=True)
         return summary
 
     async def run_study_cycle(self, days: int | None = None, target_date: str | None = None) -> dict[str, Any]:

@@ -19,11 +19,11 @@ echo "[git-autocommit] Iniciado. Intervalo: ${INTERVAL}s | Branch: ${BRANCH}"
 
 while true; do
   sleep "$INTERVAL"
-  # Solicita checkpoint do SQLite antes do commit (falha silenciosa se offline)
+  # Solicita checkpoint + export .db.gz compactado antes do commit
   wget -qO- --post-data="" "http://hound-robot:8000/api/admin/checkpoint" >/dev/null 2>&1 || true
 
-  git add data/hound_robot.db data/models/latest_model.joblib >/dev/null 2>&1 || true
-  if [ -n "$(git status --porcelain -- data/hound_robot.db data/models/latest_model.joblib)" ]; then
+  git add data/hound_robot.db.gz data/models/latest_model.joblib >/dev/null 2>&1 || true
+  if [ -n "$(git status --porcelain -- data/hound_robot.db.gz data/models/latest_model.joblib)" ]; then
     STAMP="$(date '+%Y-%m-%d %H:%M')"
     git commit -m "chore(data): estudo diario automatico (${STAMP})"
     if [ -n "${GITHUB_TOKEN:-}" ]; then

@@ -1,9 +1,20 @@
 from __future__ import annotations
 
+import gzip
 import os
-import pwd
+import shutil
 import sys
 from pathlib import Path
+
+
+def _restore_db_from_gz_if_missing(data_dir: Path) -> None:
+    db_file = data_dir / "hound_robot.db"
+    gz_file = data_dir / "hound_robot.db.gz"
+    if (not db_file.exists() or db_file.stat().st_size == 0) and gz_file.exists():
+        tmp_db = data_dir / "hound_robot.db.restore.tmp"
+        with gzip.open(gz_file, "rb") as f_in, tmp_db.open("wb") as f_out:
+            shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
+        tmp_db.replace(db_file)
 
 
 def main() -> None:
@@ -11,8 +22,11 @@ def main() -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "models").mkdir(exist_ok=True)
     (data_dir / "betfair_hist").mkdir(exist_ok=True)
+    _restore_db_from_gz_if_missing(data_dir)
 
-    if os.geteuid() == 0:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        import pwd
+
         pw = pwd.getpwnam("appuser")
         for path in [data_dir, *data_dir.rglob("*")]:
             try:

@@ -30,7 +30,7 @@ O script executa automaticamente:
 3. Libera a porta `8000/tcp` no `ufw` (se ativo).
 4. Constrói e sobe o container `hound-robot` em segundo plano (`docker compose up -d --build`).
 5. Gera uma chave SSH exclusiva (`/root/.ssh/hound_deploy_ed25519`), configura o host `github-hound` em `/root/.ssh/config` e aponta o `origin` para `git@github-hound:MarcosViniciusNBK/hound-robot.git`.
-6. Instala o script `/usr/local/bin/hound-daily-backup.sh` e o cron diário `/etc/cron.d/hound-robot-backup` (todo dia às `23:55`), que faz *checkpoint* do SQLite via `POST http://127.0.0.1:8000/api/admin/checkpoint`, commita `data/hound_robot.db` e `data/models/latest_model.joblib` e envia `git push origin main`.
+6. Instala o script `/usr/local/bin/hound-daily-backup.sh` e o cron diário `/etc/cron.d/hound-robot-backup` (todo dia às `23:55`), que faz *checkpoint*, poda logs antigos e exporta o snapshot compactado via `POST http://127.0.0.1:8000/api/admin/checkpoint`, commita `data/hound_robot.db.gz` e `data/models/latest_model.joblib` e envia `git push origin main`.
 7. Executa os testes dentro do container (`pytest`) e exibe a chave pública de deploy.
 
 ### Passo final no GitHub (uma única vez por VPS)

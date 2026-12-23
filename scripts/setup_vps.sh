@@ -57,8 +57,8 @@ cat << EOF > /usr/local/bin/hound-daily-backup.sh
 set -euo pipefail
 cd ${APP_DIR}
 curl -fsS -X POST http://127.0.0.1:8000/api/admin/checkpoint >/dev/null || true
-git add data/hound_robot.db data/models/latest_model.joblib
-if [ -n "\$(git status --porcelain -- data/hound_robot.db data/models/latest_model.joblib)" ]; then
+git add data/hound_robot.db.gz data/models/latest_model.joblib
+if [ -n "\$(git status --porcelain -- data/hound_robot.db.gz data/models/latest_model.joblib)" ]; then
   STAMP="\$(date '+%Y-%m-%d %H:%M')"
   git commit -m "chore(data): estudo diario vps (\${STAMP})"
   git push origin ${BRANCH}

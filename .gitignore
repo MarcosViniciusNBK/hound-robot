@@ -1,7 +1,8 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-data/*.db-wal
-data/*.db-shm
+data/*.db
+data/*.db-*
+data/*.tmp
 .venv/
 .env

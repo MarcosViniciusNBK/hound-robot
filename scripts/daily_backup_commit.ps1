@@ -14,9 +14,9 @@ try {
     Write-Host "Aviso: API offline ou indisponivel para checkpoint ($($_.Exception.Message))."
 }
 
-git add data/hound_robot.db data/models/latest_model.joblib 2>$null
+git add data/hound_robot.db.gz data/models/latest_model.joblib 2>$null
 
-$changes = git status --porcelain -- data/hound_robot.db data/models/latest_model.joblib
+$changes = git status --porcelain -- data/hound_robot.db.gz data/models/latest_model.joblib
 if (-not $changes) {
     Write-Host "Sem alteracoes de estudo para commitar hoje."
     exit 0
