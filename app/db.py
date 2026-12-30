@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.config import settings
+
 
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
@@ -235,18 +237,66 @@ def get_bankroll_config(db_path: Path, default_start: float, default_stake: floa
     return start, stake
 
 
-def save_bankroll_config(db_path: Path, bankroll_start: float, lay_stake: float) -> None:
+def get_stake_config(db_path: Path) -> dict[str, Any]:
+    """Return full bankroll and dynamic stake configuration from app_settings."""
     with get_conn(db_path) as conn:
-        conn.execute(
-            "INSERT INTO app_settings (key, value) VALUES ('bankroll_start', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (str(round(bankroll_start, 2)),),
+        rows = dict(
+            conn.execute(
+                """
+                SELECT key, value FROM app_settings
+                WHERE key IN (
+                    'bankroll_start', 'lay_stake',
+                    'stake_mode', 'stake_pct', 'stake_floor', 'stake_ceiling'
+                )
+                """
+            ).fetchall()
         )
-        conn.execute(
-            "INSERT INTO app_settings (key, value) VALUES ('lay_stake', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (str(round(lay_stake, 2)),),
-        )
+    floor_val = float(rows.get("stake_floor", settings.min_lay_stake))
+    ceiling_val = max(floor_val, float(rows.get("stake_ceiling", settings.max_lay_stake)))
+    mode = str(rows.get("stake_mode", settings.stake_mode)).strip().lower()
+    if mode not in ("dynamic", "fixed"):
+        mode = settings.stake_mode
+    return {
+        "bankroll_start": float(rows.get("bankroll_start", settings.virtual_bankroll_start)),
+        "lay_stake": float(rows.get("lay_stake", settings.virtual_lay_stake)),
+        "stake_mode": mode,
+        "stake_pct": float(rows.get("stake_pct", settings.dynamic_stake_pct)),
+        "stake_floor": floor_val,
+        "stake_ceiling": ceiling_val,
+    }
+
+
+def save_bankroll_config(
+    db_path: Path,
+    bankroll_start: float,
+    lay_stake: float,
+    *,
+    stake_mode: str | None = None,
+    stake_pct: float | None = None,
+    stake_floor: float | None = None,
+    stake_ceiling: float | None = None,
+) -> None:
+    mode_to_save = stake_mode or "fixed"
+    pairs: list[tuple[str, str]] = [
+        ("bankroll_start", str(round(bankroll_start, 2))),
+        ("lay_stake", str(round(lay_stake, 2))),
+        ("stake_mode", mode_to_save),
+    ]
+    if stake_pct is not None:
+        pairs.append(("stake_pct", str(round(stake_pct, 4))))
+    if stake_floor is not None:
+        pairs.append(("stake_floor", str(round(stake_floor, 2))))
+    if stake_ceiling is not None:
+        eff_floor = stake_floor if stake_floor is not None else settings.min_lay_stake
+        pairs.append(("stake_ceiling", str(round(max(eff_floor, stake_ceiling), 2))))
+
+    with get_conn(db_path) as conn:
+        for key, val in pairs:
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, val),
+            )
 
 
 @contextmanager

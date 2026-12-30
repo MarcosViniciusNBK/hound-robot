@@ -671,7 +671,12 @@ function renderRiskAndCalibration(rules, bt, buckets) {
   bar.replaceChildren();
   const r = rules || {};
   const b = bt || {};
+  const stakeRuleTxt =
+    r.stake_mode === "fixed"
+      ? `Stake fixa ${fmtBRL(r.effective_stake ?? 2)}`
+      : `Stake ${r.stake_pct ?? 0.5}% (piso ${fmtBRL(r.stake_floor ?? 2)} · teto ${fmtBRL(r.stake_ceiling ?? 50)})`;
   [
+    stakeRuleTxt,
     `Comissão ${r.commission_pct ?? 5}%`,
     `Spread +${r.spread_pct ?? 5}% + ${r.slippage_ticks ?? 1} tick`,
     `Odd ${r.min_lay_odds ?? 2.8}–${r.max_lay_odds ?? 12}`,
@@ -727,9 +732,20 @@ function renderOverview(data) {
 
   const startBankroll = paper.start_bankroll ?? 100;
   const layStake = paper.lay_stake ?? 2;
+  const baseLayStake = paper.base_lay_stake ?? layStake;
+  const stakeMode = paper.stake_mode || "dynamic";
+  const stakePct = paper.stake_pct ?? 0.5;
+  const stakeFloor = paper.stake_floor ?? 2;
+  const stakeCeiling = paper.stake_ceiling ?? 50;
   if (!state.bankrollInitialized) {
     byId("cfgBankrollStart").value = String(startBankroll);
-    byId("cfgLayStake").value = String(layStake);
+    byId("cfgStakeMode").value = stakeMode;
+    byId("cfgStakePct").value = String(stakePct);
+    byId("cfgStakeFloor").value = String(stakeFloor);
+    byId("cfgStakeCeiling").value = String(stakeCeiling);
+    byId("cfgLayStake").value = String(baseLayStake);
+    byId("cfgResetLive").checked = false;
+    syncStakeModalUI();
     if (byId("evBankroll")) byId("evBankroll").value = String(paper.current_bankroll ?? startBankroll);
     updateBackEvCalculator();
     state.bankrollInitialized = true;
@@ -752,7 +768,11 @@ function renderOverview(data) {
   byId("kpiTotalWon").textContent = fmtBRL(paper.total_won_amount ?? 0);
   byId("kpiTotalLost").textContent = fmtBRL(paper.total_lost_amount ?? 0);
   byId("kpiRoiBadge").textContent = `ROI ${paper.roi_pct ?? 0}%`;
-  byId("kpiWinLossSub").textContent = `${paper.won_bets ?? 0}W · ${paper.lost_bets ?? 0}L · Stake ${fmtBRL(layStake)}`;
+  const stakeMetaTxt =
+    stakeMode === "dynamic"
+      ? `${fmtBRL(layStake)} (${stakePct}%)`
+      : `${fmtBRL(layStake)} fixa`;
+  byId("kpiWinLossSub").textContent = `${paper.won_bets ?? 0}W · ${paper.lost_bets ?? 0}L · Stake ${stakeMetaTxt}`;
 
   const hasLive = (paper.total_bets ?? 0) > 0;
   byId("kpiLayAcc").textContent = hasLive
@@ -1192,19 +1212,67 @@ botModeBtns.forEach(([id, mode]) => {
   });
 });
 
+function syncStakeModalUI() {
+  const mode = byId("cfgStakeMode").value;
+  const isDyn = mode === "dynamic";
+  byId("cfgDynamicFields").hidden = !isDyn;
+  byId("cfgFixedField").hidden = isDyn;
+  const curBank =
+    Number(state.overview?.paper_summary?.current_bankroll) ||
+    parseFloat(byId("cfgBankrollStart").value) ||
+    100;
+  const resetChecked = byId("cfgResetLive").checked;
+  const refBank = resetChecked ? (parseFloat(byId("cfgBankrollStart").value) || 100) : curBank;
+  if (isDyn) {
+    const pct = parseFloat(byId("cfgStakePct").value) || 0.5;
+    const floorVal = Math.max(1, parseFloat(byId("cfgStakeFloor").value) || 2);
+    const ceilVal = Math.max(floorVal, parseFloat(byId("cfgStakeCeiling").value) || 50);
+    const est = Math.min(Math.max((refBank * pct) / 100, floorVal), ceilVal);
+    byId("cfgStakePreview").textContent = `Banca ref. ${fmtBRL(refBank)} → Stake calculada: ${fmtBRL(est)} (piso ${fmtBRL(floorVal)} · teto ${fmtBRL(ceilVal)})`;
+  } else {
+    const fixed = Math.max(1, parseFloat(byId("cfgLayStake").value) || 2);
+    byId("cfgStakePreview").textContent = `Stake fixa ativa: ${fmtBRL(fixed)} por entrada`;
+  }
+}
+
+["cfgStakeMode", "cfgBankrollStart", "cfgStakePct", "cfgStakeFloor", "cfgStakeCeiling", "cfgLayStake", "cfgResetLive"].forEach((id) => {
+  const el = byId(id);
+  if (el) el.addEventListener("input", syncStakeModalUI);
+  if (el) el.addEventListener("change", syncStakeModalUI);
+});
+
 byId("bankrollForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const bankrollStart = parseFloat(byId("cfgBankrollStart").value);
+  const stakeMode = byId("cfgStakeMode").value;
+  const stakePct = parseFloat(byId("cfgStakePct").value);
+  const stakeFloor = parseFloat(byId("cfgStakeFloor").value);
+  const stakeCeiling = parseFloat(byId("cfgStakeCeiling").value);
   const layStake = parseFloat(byId("cfgLayStake").value);
-  if (!Number.isFinite(bankrollStart) || bankrollStart < 10 || !Number.isFinite(layStake) || layStake < 1) return;
+  const resetLive = byId("cfgResetLive").checked;
+  if (!Number.isFinite(bankrollStart) || bankrollStart < 10) return;
+  if (stakeMode === "dynamic") {
+    if (!Number.isFinite(stakePct) || stakePct < 0.05 || !Number.isFinite(stakeFloor) || stakeFloor < 1 || !Number.isFinite(stakeCeiling) || stakeCeiling < stakeFloor) return;
+  } else if (!Number.isFinite(layStake) || layStake < 1) {
+    return;
+  }
   const btn = byId("btnSaveBankroll");
   btn.disabled = true;
   try {
     await fetch("/api/settings/bankroll", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bankroll_start: bankrollStart, lay_stake: layStake, reset_live: true }),
+      body: JSON.stringify({
+        bankroll_start: bankrollStart,
+        lay_stake: Number.isFinite(layStake) && layStake >= 1 ? layStake : 2,
+        stake_mode: stakeMode,
+        stake_pct: stakePct,
+        stake_floor: stakeFloor,
+        stake_ceiling: stakeCeiling,
+        reset_live: resetLive,
+      }),
     });
+    state.bankrollInitialized = false;
     modal.close();
     await refreshAll();
   } finally {

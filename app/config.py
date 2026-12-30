@@ -24,6 +24,10 @@ class Settings:
     study_interval_sec: int = 60
     virtual_bankroll_start: float = 100.0
     virtual_lay_stake: float = 2.0
+    stake_mode: str = "dynamic"  # "dynamic" (% of bankroll) or "fixed"
+    dynamic_stake_pct: float = 0.5
+    min_lay_stake: float = 2.0
+    max_lay_stake: float = 50.0
     exchange_commission: float = 0.05
     lay_spread_pct: float = 0.05
     lay_slippage_ticks: int = 1

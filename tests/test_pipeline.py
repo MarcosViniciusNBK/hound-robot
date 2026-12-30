@@ -542,3 +542,53 @@ def test_prune_and_compressed_backup_restore(tmp_path: Path, monkeypatch) -> Non
     with get_conn(restored_db) as conn:
         restored_cnt = conn.execute("SELECT COUNT(*) FROM study_logs").fetchone()[0]
     assert restored_cnt == 5
+
+
+def test_dynamic_stake_floor_and_ceiling(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+    from app.lay_engine import resolve_target_stake
+    from app.main import app
+
+    # Floor, middle scaling, ceiling, and fixed mode
+    assert resolve_target_stake(100.0, 2.0, stake_mode="dynamic", stake_pct=0.5, stake_floor=2.0, stake_ceiling=50.0) == 2.0
+    assert resolve_target_stake(1200.0, 2.0, stake_mode="dynamic", stake_pct=0.5, stake_floor=2.0, stake_ceiling=50.0) == 6.0
+    assert resolve_target_stake(20000.0, 2.0, stake_mode="dynamic", stake_pct=0.5, stake_floor=2.0, stake_ceiling=50.0) == 50.0
+    assert resolve_target_stake(1200.0, 7.5, stake_mode="fixed", stake_pct=0.5, stake_floor=2.0, stake_ceiling=50.0) == 7.5
+
+    db_file = tmp_path / "test_dyn.db"
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "db_path", db_file)
+    monkeypatch.setattr(settings, "models_dir", models_dir)
+
+    init_db(db_file)
+    for idx, day in enumerate(["20/11/2026", "21/11/2026"], start=1):
+        store_meeting_payload(db_file, _make_synthetic_meeting(800 + idx, day, n_races=5))
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/settings/bankroll",
+            json={
+                "bankroll_start": 1000.0,
+                "lay_stake": 2.0,
+                "stake_mode": "dynamic",
+                "stake_pct": 0.5,
+                "stake_floor": 3.0,
+                "stake_ceiling": 25.0,
+                "reset_live": False,
+            },
+        )
+        assert resp.status_code == 200
+        j = resp.json()
+        assert j["stake_mode"] == "dynamic"
+        assert j["stake_pct"] == 0.5
+        assert j["stake_floor"] == 3.0
+        assert j["stake_ceiling"] == 25.0
+
+        ov = client.get("/api/overview")
+        assert ov.status_code == 200
+        ovj = ov.json()
+        assert ovj["paper_summary"]["stake_mode"] == "dynamic"
+        assert ovj["paper_summary"]["lay_stake"] == 5.0
+        assert ovj["simulation_rules"]["stake_floor"] == 3.0
+        assert ovj["simulation_rules"]["stake_ceiling"] == 25.0

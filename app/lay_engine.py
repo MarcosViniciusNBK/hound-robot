@@ -11,7 +11,7 @@ import numpy as np
 
 from app.adaptive_learner import AdaptiveContextTracker, save_adaptive_summary
 from app.config import settings
-from app.db import get_bankroll_config, get_conn
+from app.db import get_conn, get_stake_config
 from app.features import FEATURE_NAMES, RunnerSample
 from app.gbgb_client import utc_now_iso
 
@@ -71,6 +71,24 @@ def realistic_exchange_lay_odds(
         snap_to_exchange_tick(min(settings.max_lay_odds, max(1.40, est)), extra_ticks=0),
         "ESTIMADA_CONSERVADORA",
     )
+
+
+def resolve_target_stake(
+    bankroll_ref: float,
+    fixed_stake: float,
+    *,
+    stake_mode: str = "dynamic",
+    stake_pct: float = 0.5,
+    stake_floor: float = 2.0,
+    stake_ceiling: float = 50.0,
+) -> float:
+    """Compute target Lay stake in BRL using fixed mode or bounded dynamic % of bankroll."""
+    if stake_mode == "fixed":
+        return round(max(1.0, fixed_stake), 2)
+    floor = max(1.0, stake_floor)
+    ceiling = max(floor, stake_ceiling)
+    raw = max(0.0, bankroll_ref) * (max(0.01, stake_pct) / 100.0)
+    return round(min(max(raw, floor), ceiling), 2)
 
 
 def compute_lay_ev(
@@ -305,9 +323,13 @@ def persist_predictions_and_paper_bets(
     spread + slippage ticks, +EV filter, 15% max risk cap), and manage the live
     R$ test bankroll (paper_bets).
     """
-    bankroll_start, stake = get_bankroll_config(
-        db_path, settings.virtual_bankroll_start, settings.virtual_lay_stake
-    )
+    stake_cfg = get_stake_config(db_path)
+    bankroll_start = stake_cfg["bankroll_start"]
+    stake = stake_cfg["lay_stake"]
+    stake_mode = stake_cfg["stake_mode"]
+    stake_pct = stake_cfg["stake_pct"]
+    stake_floor = stake_cfg["stake_floor"]
+    stake_ceiling = stake_cfg["stake_ceiling"]
     commission = settings.exchange_commission
 
     with get_conn(db_path) as conn:
@@ -384,6 +406,14 @@ def persist_predictions_and_paper_bets(
         else:
             upcoming_races += 1
 
+        pred_target_stake = resolve_target_stake(
+            max(live_bankroll, bankroll_start),
+            stake,
+            stake_mode=stake_mode,
+            stake_pct=stake_pct,
+            stake_floor=stake_floor,
+            stake_ceiling=stake_ceiling,
+        )
         for rank_idx, (s, wp) in enumerate(ordered, start=1):
             lp = max(0.001, min(0.999, 1.0 - wp))
             fair = round(1.0 / max(wp, 0.005), 2)
@@ -392,7 +422,7 @@ def persist_predictions_and_paper_bets(
             lay_price, _ = realistic_exchange_lay_odds(
                 s.decimal_odds, wp, exchange_lay_odds=ex_odds
             )
-            ev = compute_lay_ev(wp, lay_price, stake=stake, commission=commission)
+            ev = compute_lay_ev(wp, lay_price, stake=pred_target_stake, commission=commission)
             reasons = explain_runner(s, wp, is_lay == 1)
             reasons_payload = {"reasons": reasons, "stats": s.summary, "sim_lay_odds": lay_price}
             pred_rows.append(
@@ -428,12 +458,20 @@ def persist_predictions_and_paper_bets(
                 dyn_min_ev, dyn_max_risk, _ = tracker.current_thresholds(
                     max(backtest_bankroll, bankroll_start)
                 )
+                bt_target_stake = resolve_target_stake(
+                    max(backtest_bankroll, bankroll_start),
+                    stake,
+                    stake_mode=stake_mode,
+                    stake_pct=stake_pct,
+                    stake_floor=stake_floor,
+                    stake_ceiling=stake_ceiling,
+                )
                 if ctx_ok:
                     should_enter, adj_stake, liability, _, _ = evaluate_lay_entry(
                         lay_candidate,
                         wp_lay,
                         sim_odds,
-                        stake,
+                        bt_target_stake,
                         max(backtest_bankroll, bankroll_start),
                         min_ev_override=dyn_min_ev,
                         max_risk_pct_override=dyn_max_risk,
@@ -598,11 +636,19 @@ def persist_predictions_and_paper_bets(
             if not ctx_ok:
                 continue
             dyn_min_ev, dyn_max_risk, _ = tracker.current_thresholds(max(live_bankroll, 10.0))
+            live_target_stake = resolve_target_stake(
+                max(live_bankroll, 10.0),
+                stake,
+                stake_mode=stake_mode,
+                stake_pct=stake_pct,
+                stake_floor=stake_floor,
+                stake_ceiling=stake_ceiling,
+            )
             should_enter, bet_stake, liability, _, _ = evaluate_lay_entry(
                 lay_candidate,
                 wp_lay,
                 est_odds,
-                stake,
+                live_target_stake,
                 max(live_bankroll, 10.0),
                 require_market_ev=(ex_odds is not None),
                 min_ev_override=dyn_min_ev,
@@ -688,6 +734,14 @@ def persist_predictions_and_paper_bets(
             backtest_rows,
         )
 
+    effective_stake = resolve_target_stake(
+        max(live_bankroll, 10.0),
+        stake,
+        stake_mode=stake_mode,
+        stake_pct=stake_pct,
+        stake_floor=stake_floor,
+        stake_ceiling=stake_ceiling,
+    )
     return {
         "races_predicted": len(sorted_races),
         "completed_races": completed_races,
@@ -700,7 +754,12 @@ def persist_predictions_and_paper_bets(
         "lay_accuracy_pct": round((lay_correct / lay_total) * 100.0, 2) if lay_total else 0.0,
         "paper_bets_count": len(all_paper_rows),
         "bankroll_start": bankroll_start,
-        "stake": stake,
+        "stake": effective_stake,
+        "base_stake": stake,
+        "stake_mode": stake_mode,
+        "stake_pct": stake_pct,
+        "stake_floor": stake_floor,
+        "stake_ceiling": stake_ceiling,
         "virtual_bankroll": live_bankroll,
         "virtual_pnl": round(live_bankroll - bankroll_start, 2),
         "total_won_amount": round(live_won_amount, 2),

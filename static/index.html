@@ -505,13 +505,41 @@
           <input id="cfgBankrollStart" type="number" step="10" min="10" value="100" required />
         </div>
         <div>
-          <label for="cfgLayStake">Stake (R$)</label>
+          <label for="cfgStakeMode">Modo de Stake</label>
+          <select id="cfgStakeMode">
+            <option value="dynamic">Dinâmica (% da banca)</option>
+            <option value="fixed">Fixa (R$)</option>
+          </select>
+        </div>
+      </div>
+      <div id="cfgDynamicFields" class="modal-fields">
+        <div>
+          <label for="cfgStakePct">% da Banca</label>
+          <input id="cfgStakePct" type="number" step="0.05" min="0.05" max="20" value="0.5" required />
+        </div>
+        <div>
+          <label for="cfgStakeFloor">Piso (R$)</label>
+          <input id="cfgStakeFloor" type="number" step="0.5" min="1" value="2" required />
+        </div>
+        <div>
+          <label for="cfgStakeCeiling">Teto (R$)</label>
+          <input id="cfgStakeCeiling" type="number" step="1" min="1" value="50" required />
+        </div>
+      </div>
+      <div id="cfgFixedField" class="modal-fields" hidden>
+        <div>
+          <label for="cfgLayStake">Stake Fixa (R$)</label>
           <input id="cfgLayStake" type="number" step="0.5" min="1" value="2" required />
         </div>
       </div>
+      <p id="cfgStakePreview" class="modal-preview mono"></p>
+      <label class="modal-check">
+        <input id="cfgResetLive" type="checkbox" />
+        <span>Reiniciar histórico ao vivo (zerar apostas)</span>
+      </label>
       <div class="modal-actions">
         <button id="btnCancelModal" type="button" class="btn btn-outline btn-sm">Cancelar</button>
-        <button id="btnSaveBankroll" type="submit" class="btn btn-primary btn-sm">Reiniciar banca</button>
+        <button id="btnSaveBankroll" type="submit" class="btn btn-primary btn-sm">Salvar regras</button>
       </div>
     </form>
   </dialog>

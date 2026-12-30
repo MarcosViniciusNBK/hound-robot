@@ -18,8 +18,8 @@ from app.betfair_hist import import_betfair_directory
 from app.config import BASE_DIR, settings
 from app.db import (
     export_compressed_backup,
-    get_bankroll_config,
     get_conn,
+    get_stake_config,
     init_db,
     prune_database_bloat,
     save_bankroll_config,
@@ -30,6 +30,7 @@ from app.lay_engine import (
     compute_portfolio_metrics,
     explain_runner,
     persist_predictions_and_paper_bets,
+    resolve_target_stake,
     select_lay_candidate,
 )
 from app.model import compute_calibration_buckets, load_latest_model, walk_forward_out_of_sample_probs
@@ -61,7 +62,11 @@ class SimulateRaceRequest(BaseModel):
 
 class BankrollConfigRequest(BaseModel):
     bankroll_start: float = Field(ge=10.0, le=10000000.0)
-    lay_stake: float = Field(ge=1.0, le=100000.0)
+    lay_stake: float = Field(default=2.0, ge=1.0, le=100000.0)
+    stake_mode: str | None = Field(default=None, pattern="^(dynamic|fixed)$")
+    stake_pct: float | None = Field(default=None, ge=0.05, le=20.0)
+    stake_floor: float | None = Field(default=None, ge=1.0, le=10000.0)
+    stake_ceiling: float | None = Field(default=None, ge=1.0, le=100000.0)
     reset_live: bool = True
 
 
@@ -255,9 +260,9 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "SELECT id, created_at, level, phase, message, meta_json FROM study_logs ORDER BY id DESC LIMIT 40"
         ).fetchall()
 
-    bankroll_start, lay_stake = get_bankroll_config(
-        settings.db_path, settings.virtual_bankroll_start, settings.virtual_lay_stake
-    )
+    stake_cfg = get_stake_config(settings.db_path)
+    bankroll_start = stake_cfg["bankroll_start"]
+    base_lay_stake = stake_cfg["lay_stake"]
     won_bets = int(paper_stats["won_bets"] or 0)
     lost_bets = int(paper_stats["lost_bets"] or 0)
     settled_bets = won_bets + lost_bets
@@ -269,6 +274,14 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
     total_risked = float(paper_stats["total_risked"] or 0.0)
     current_bankroll = round(bankroll_start + total_pnl, 2)
     available_balance = round(max(0.0, current_bankroll - committed_liability), 2)
+    lay_stake = resolve_target_stake(
+        max(current_bankroll, 10.0),
+        base_lay_stake,
+        stake_mode=stake_cfg["stake_mode"],
+        stake_pct=stake_cfg["stake_pct"],
+        stake_floor=stake_cfg["stake_floor"],
+        stake_ceiling=stake_cfg["stake_ceiling"],
+    )
 
     bt_total = int(backtest_stats["total_bets"] or 0)
     bt_won = int(backtest_stats["won_bets"] or 0)
@@ -461,6 +474,11 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
         "paper_summary": {
             "start_bankroll": bankroll_start,
             "lay_stake": lay_stake,
+            "base_lay_stake": base_lay_stake,
+            "stake_mode": stake_cfg["stake_mode"],
+            "stake_pct": stake_cfg["stake_pct"],
+            "stake_floor": stake_cfg["stake_floor"],
+            "stake_ceiling": stake_cfg["stake_ceiling"],
             "current_bankroll": current_bankroll,
             "available_balance": available_balance,
             "committed_liability": committed_liability,
@@ -496,6 +514,11 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "max_lay_odds": settings.max_lay_odds,
             "max_risk_pct": round(settings.max_risk_pct_bankroll * 100.0, 1),
             "min_prior_runs": settings.min_prior_runs_for_bet,
+            "stake_mode": stake_cfg["stake_mode"],
+            "stake_pct": stake_cfg["stake_pct"],
+            "stake_floor": stake_cfg["stake_floor"],
+            "stake_ceiling": stake_cfg["stake_ceiling"],
+            "effective_stake": lay_stake,
             "avg_overround_pct": avg_overround_pct,
             "exchange_entries_count": exchange_entries_count,
             "betfair_hist_dir": str(settings.betfair_hist_dir),
@@ -725,7 +748,36 @@ async def import_betfair_historical() -> dict[str, Any]:
 
 @app.post("/api/settings/bankroll")
 async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]:
-    save_bankroll_config(settings.db_path, req.bankroll_start, req.lay_stake)
+    cur = get_stake_config(settings.db_path)
+    legacy_fixed_call = (
+        req.stake_mode is None
+        and req.stake_pct is None
+        and req.stake_floor is None
+        and req.stake_ceiling is None
+    )
+    if legacy_fixed_call:
+        mode = "fixed"
+        pct = cur["stake_pct"]
+        floor_val = cur["stake_floor"]
+        ceiling_val = cur["stake_ceiling"]
+    else:
+        mode = req.stake_mode or "dynamic"
+        pct = req.stake_pct if req.stake_pct is not None else cur["stake_pct"]
+        floor_val = req.stake_floor if req.stake_floor is not None else cur["stake_floor"]
+        ceiling_val = max(
+            floor_val,
+            req.stake_ceiling if req.stake_ceiling is not None else cur["stake_ceiling"],
+        )
+
+    save_bankroll_config(
+        settings.db_path,
+        req.bankroll_start,
+        req.lay_stake,
+        stake_mode=mode,
+        stake_pct=pct,
+        stake_floor=floor_val,
+        stake_ceiling=ceiling_val,
+    )
     with get_conn(settings.db_path) as conn:
         if req.reset_live:
             conn.execute("DELETE FROM paper_bets")
@@ -743,7 +795,16 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
     await coordinator.ws_manager.broadcast(
         {"type": "study_complete", "summary": summary, "status": dict(coordinator.state)}
     )
-    return {"saved": True, "bankroll_start": req.bankroll_start, "lay_stake": req.lay_stake, "summary": summary}
+    return {
+        "saved": True,
+        "bankroll_start": req.bankroll_start,
+        "lay_stake": req.lay_stake,
+        "stake_mode": mode,
+        "stake_pct": pct,
+        "stake_floor": floor_val,
+        "stake_ceiling": ceiling_val,
+        "summary": summary,
+    }
 
 
 @app.get("/api/dogs/search")
