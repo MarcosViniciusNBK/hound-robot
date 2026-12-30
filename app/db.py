@@ -238,7 +238,7 @@ def get_bankroll_config(db_path: Path, default_start: float, default_stake: floa
 
 
 def get_stake_config(db_path: Path) -> dict[str, Any]:
-    """Return full bankroll and dynamic stake configuration from app_settings."""
+    """Return full bankroll, dynamic stake, and training window config from app_settings."""
     with get_conn(db_path) as conn:
         rows = dict(
             conn.execute(
@@ -246,7 +246,8 @@ def get_stake_config(db_path: Path) -> dict[str, Any]:
                 SELECT key, value FROM app_settings
                 WHERE key IN (
                     'bankroll_start', 'lay_stake',
-                    'stake_mode', 'stake_pct', 'stake_floor', 'stake_ceiling'
+                    'stake_mode', 'stake_pct', 'stake_floor', 'stake_ceiling',
+                    'training_window_days'
                 )
                 """
             ).fetchall()
@@ -256,6 +257,7 @@ def get_stake_config(db_path: Path) -> dict[str, Any]:
     mode = str(rows.get("stake_mode", settings.stake_mode)).strip().lower()
     if mode not in ("dynamic", "fixed"):
         mode = settings.stake_mode
+    win_days = max(0, int(float(rows.get("training_window_days", settings.training_window_days))))
     return {
         "bankroll_start": float(rows.get("bankroll_start", settings.virtual_bankroll_start)),
         "lay_stake": float(rows.get("lay_stake", settings.virtual_lay_stake)),
@@ -263,6 +265,7 @@ def get_stake_config(db_path: Path) -> dict[str, Any]:
         "stake_pct": float(rows.get("stake_pct", settings.dynamic_stake_pct)),
         "stake_floor": floor_val,
         "stake_ceiling": ceiling_val,
+        "training_window_days": win_days,
     }
 
 
@@ -275,6 +278,7 @@ def save_bankroll_config(
     stake_pct: float | None = None,
     stake_floor: float | None = None,
     stake_ceiling: float | None = None,
+    training_window_days: int | None = None,
 ) -> None:
     mode_to_save = stake_mode or "fixed"
     pairs: list[tuple[str, str]] = [
@@ -289,6 +293,8 @@ def save_bankroll_config(
     if stake_ceiling is not None:
         eff_floor = stake_floor if stake_floor is not None else settings.min_lay_stake
         pairs.append(("stake_ceiling", str(round(max(eff_floor, stake_ceiling), 2))))
+    if training_window_days is not None:
+        pairs.append(("training_window_days", str(max(0, int(training_window_days)))))
 
     with get_conn(db_path) as conn:
         for key, val in pairs:

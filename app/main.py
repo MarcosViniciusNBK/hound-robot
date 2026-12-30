@@ -33,11 +33,18 @@ from app.lay_engine import (
     resolve_target_stake,
     select_lay_candidate,
 )
-from app.model import compute_calibration_buckets, load_latest_model, walk_forward_out_of_sample_probs
+from app.model import (
+    compute_calibration_buckets,
+    load_latest_model,
+    simulate_rolling_window_comparison,
+    train_and_evaluate,
+    walk_forward_out_of_sample_probs,
+)
 from app.study_worker import coordinator
 
 
 STATIC_DIR = BASE_DIR / "static"
+_WINDOW_PREVIEW_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 class StudyTriggerRequest(BaseModel):
@@ -67,6 +74,7 @@ class BankrollConfigRequest(BaseModel):
     stake_pct: float | None = Field(default=None, ge=0.05, le=20.0)
     stake_floor: float | None = Field(default=None, ge=1.0, le=10000.0)
     stake_ceiling: float | None = Field(default=None, ge=1.0, le=100000.0)
+    training_window_days: int | None = Field(default=None, ge=0, le=365)
     reset_live: bool = True
 
 
@@ -479,6 +487,7 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "stake_pct": stake_cfg["stake_pct"],
             "stake_floor": stake_cfg["stake_floor"],
             "stake_ceiling": stake_cfg["stake_ceiling"],
+            "training_window_days": stake_cfg["training_window_days"],
             "current_bankroll": current_bankroll,
             "available_balance": available_balance,
             "committed_liability": committed_liability,
@@ -519,6 +528,7 @@ def get_overview(selected_date: str | None = Query(default=None, alias="date")) 
             "stake_floor": stake_cfg["stake_floor"],
             "stake_ceiling": stake_cfg["stake_ceiling"],
             "effective_stake": lay_stake,
+            "training_window_days": stake_cfg["training_window_days"],
             "avg_overround_pct": avg_overround_pct,
             "exchange_entries_count": exchange_entries_count,
             "betfair_hist_dir": str(settings.betfair_hist_dir),
@@ -731,7 +741,12 @@ async def import_betfair_historical() -> dict[str, Any]:
             bundle = load_latest_model()
             model_name = bundle["model_name"] if bundle else "LogisticCalibrated"
             run_id = bundle["run_id"] if bundle else None
-            oos_probs = walk_forward_out_of_sample_probs(samples, model_name=model_name)
+            win_days = int(get_stake_config(settings.db_path).get("training_window_days", 0))
+            oos_probs = walk_forward_out_of_sample_probs(
+                samples,
+                model_name=model_name,
+                training_window_days=win_days,
+            )
             persist_predictions_and_paper_bets(settings.db_path, samples, oos_probs, run_id)
             cal = compute_calibration_buckets(samples, oos_probs)
             with get_conn(settings.db_path) as conn:
@@ -754,19 +769,26 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
         and req.stake_pct is None
         and req.stake_floor is None
         and req.stake_ceiling is None
+        and req.training_window_days is None
     )
     if legacy_fixed_call:
         mode = "fixed"
         pct = cur["stake_pct"]
         floor_val = cur["stake_floor"]
         ceiling_val = cur["stake_ceiling"]
+        win_days = cur["training_window_days"]
     else:
-        mode = req.stake_mode or "dynamic"
+        mode = req.stake_mode or cur["stake_mode"]
         pct = req.stake_pct if req.stake_pct is not None else cur["stake_pct"]
         floor_val = req.stake_floor if req.stake_floor is not None else cur["stake_floor"]
         ceiling_val = max(
             floor_val,
             req.stake_ceiling if req.stake_ceiling is not None else cur["stake_ceiling"],
+        )
+        win_days = (
+            max(0, int(req.training_window_days))
+            if req.training_window_days is not None
+            else cur["training_window_days"]
         )
 
     save_bankroll_config(
@@ -777,21 +799,36 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
         stake_pct=pct,
         stake_floor=floor_val,
         stake_ceiling=ceiling_val,
+        training_window_days=win_days,
     )
     with get_conn(settings.db_path) as conn:
         if req.reset_live:
             conn.execute("DELETE FROM paper_bets")
         else:
             conn.execute("DELETE FROM paper_bets WHERE status = 'PENDING'")
-    # Recalculate all balances cleanly in BRL
-    samples, _ = build_chronological_dataset(settings.db_path)
-    summary: dict[str, Any] = {}
-    if len(samples) >= 30:
-        bundle = load_latest_model()
-        model_name = bundle["model_name"] if bundle else "LogisticCalibrated"
-        run_id = bundle["run_id"] if bundle else None
-        oos_probs = walk_forward_out_of_sample_probs(samples, model_name=model_name)
-        summary = persist_predictions_and_paper_bets(settings.db_path, samples, oos_probs, run_id)
+
+    def _recompute_blocking() -> dict[str, Any]:
+        samples, _ = build_chronological_dataset(settings.db_path)
+        summary_out: dict[str, Any] = {}
+        if len(samples) >= 30:
+            if win_days != cur["training_window_days"]:
+                trained = train_and_evaluate(settings.db_path, samples, training_window_days=win_days)
+                model_name = trained.model_name
+                run_id: int | None = trained.model_run_id
+            else:
+                bundle = load_latest_model()
+                model_name = bundle["model_name"] if bundle else "LogisticCalibrated"
+                run_id = bundle["run_id"] if bundle else None
+            oos_probs = walk_forward_out_of_sample_probs(
+                samples,
+                model_name=model_name,
+                training_window_days=win_days,
+            )
+            summary_out = persist_predictions_and_paper_bets(settings.db_path, samples, oos_probs, run_id)
+        return summary_out
+
+    summary = await asyncio.to_thread(_recompute_blocking)
+    _WINDOW_PREVIEW_CACHE.clear()
     await coordinator.ws_manager.broadcast(
         {"type": "study_complete", "summary": summary, "status": dict(coordinator.state)}
     )
@@ -803,8 +840,46 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
         "stake_pct": pct,
         "stake_floor": floor_val,
         "stake_ceiling": ceiling_val,
+        "training_window_days": win_days,
         "summary": summary,
     }
+
+
+@app.get("/api/analytics/window-preview")
+async def preview_rolling_window(days: int = Query(default=14, ge=7, le=180)) -> dict[str, Any]:
+    stake_cfg = get_stake_config(settings.db_path)
+    with get_conn(settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT MAX(race_id) AS max_race_id, COUNT(*) AS completed_cnt FROM races WHERE is_completed = 1"
+        ).fetchone()
+    max_race_id = (
+        (int(row["max_race_id"] or 0), int(row["completed_cnt"] or 0))
+        if row
+        else (0, 0)
+    )
+    cache_key = (
+        max_race_id,
+        days,
+        stake_cfg["bankroll_start"],
+        stake_cfg["lay_stake"],
+        stake_cfg["stake_mode"],
+        stake_cfg["stake_pct"],
+        stake_cfg["stake_floor"],
+        stake_cfg["stake_ceiling"],
+    )
+    cached = _WINDOW_PREVIEW_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    def _run_preview() -> dict[str, Any]:
+        samples, _ = build_chronological_dataset(settings.db_path)
+        return simulate_rolling_window_comparison(settings.db_path, samples, days)
+
+    res = await asyncio.to_thread(_run_preview)
+    if len(_WINDOW_PREVIEW_CACHE) >= 32:
+        _WINDOW_PREVIEW_CACHE.clear()
+    _WINDOW_PREVIEW_CACHE[cache_key] = res
+    return res
 
 
 @app.get("/api/dogs/search")

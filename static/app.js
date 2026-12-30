@@ -675,8 +675,13 @@ function renderRiskAndCalibration(rules, bt, buckets) {
     r.stake_mode === "fixed"
       ? `Stake fixa ${fmtBRL(r.effective_stake ?? 2)}`
       : `Stake ${r.stake_pct ?? 0.5}% (piso ${fmtBRL(r.stake_floor ?? 2)} · teto ${fmtBRL(r.stake_ceiling ?? 50)})`;
+  const winRuleTxt =
+    (r.training_window_days ?? 0) > 0
+      ? `Treino: Janela ${r.training_window_days}d`
+      : "Treino: Base inteira";
   [
     stakeRuleTxt,
+    winRuleTxt,
     `Comissão ${r.commission_pct ?? 5}%`,
     `Spread +${r.spread_pct ?? 5}% + ${r.slippage_ticks ?? 1} tick`,
     `Odd ${r.min_lay_odds ?? 2.8}–${r.max_lay_odds ?? 12}`,
@@ -737,6 +742,7 @@ function renderOverview(data) {
   const stakePct = paper.stake_pct ?? 0.5;
   const stakeFloor = paper.stake_floor ?? 2;
   const stakeCeiling = paper.stake_ceiling ?? 50;
+  const trainingWindowDays = paper.training_window_days ?? 0;
   if (!state.bankrollInitialized) {
     byId("cfgBankrollStart").value = String(startBankroll);
     byId("cfgStakeMode").value = stakeMode;
@@ -744,11 +750,26 @@ function renderOverview(data) {
     byId("cfgStakeFloor").value = String(stakeFloor);
     byId("cfgStakeCeiling").value = String(stakeCeiling);
     byId("cfgLayStake").value = String(baseLayStake);
+    byId("cfgWindowMode").value = trainingWindowDays > 0 ? "rolling" : "full";
+    byId("cfgWindowDays").value = String(trainingWindowDays > 0 ? trainingWindowDays : 30);
     byId("cfgResetLive").checked = false;
     syncStakeModalUI();
     if (byId("evBankroll")) byId("evBankroll").value = String(paper.current_bankroll ?? startBankroll);
     updateBackEvCalculator();
     state.bankrollInitialized = true;
+  }
+
+  const winPill = byId("botWindowActivePill");
+  if (winPill) {
+    winPill.textContent =
+      trainingWindowDays > 0 ? `Ativo: Janela ${trainingWindowDays} dias` : "Ativo: Base inteira";
+    winPill.className = `tag mono ${trainingWindowDays > 0 ? "tag-green" : ""}`;
+  }
+  if (!state.windowPreviewLoaded) {
+    state.windowPreviewLoaded = true;
+    const initDays = trainingWindowDays > 0 ? Math.max(7, trainingWindowDays) : 14;
+    if (byId("winPreviewDays")) byId("winPreviewDays").value = String(initDays);
+    runWindowPreview(initDays);
   }
 
   const currentBankroll = paper.current_bankroll ?? startBankroll;
@@ -1217,6 +1238,8 @@ function syncStakeModalUI() {
   const isDyn = mode === "dynamic";
   byId("cfgDynamicFields").hidden = !isDyn;
   byId("cfgFixedField").hidden = isDyn;
+  const winMode = byId("cfgWindowMode").value;
+  byId("cfgWindowDaysWrap").hidden = winMode !== "rolling";
   const curBank =
     Number(state.overview?.paper_summary?.current_bankroll) ||
     parseFloat(byId("cfgBankrollStart").value) ||
@@ -1235,11 +1258,122 @@ function syncStakeModalUI() {
   }
 }
 
-["cfgStakeMode", "cfgBankrollStart", "cfgStakePct", "cfgStakeFloor", "cfgStakeCeiling", "cfgLayStake", "cfgResetLive"].forEach((id) => {
+["cfgStakeMode", "cfgBankrollStart", "cfgStakePct", "cfgStakeFloor", "cfgStakeCeiling", "cfgLayStake", "cfgResetLive", "cfgWindowMode", "cfgWindowDays"].forEach((id) => {
   const el = byId(id);
   if (el) el.addEventListener("input", syncStakeModalUI);
   if (el) el.addEventListener("change", syncStakeModalUI);
 });
+
+async function runWindowPreview(days) {
+  const box = byId("winPreviewResult");
+  if (!box) return;
+  const safeDays = Math.min(180, Math.max(7, Number(days) || 14));
+  box.replaceChildren(node("p", "empty-cell", `Simulando janela de ${safeDays} dias nos últimos ${safeDays} dias...`));
+  try {
+    const res = await fetch(`/api/analytics/window-preview?days=${safeDays}`);
+    const data = await res.json();
+    box.replaceChildren();
+    if (!data.available) {
+      box.appendChild(node("p", "empty-cell", data.reason || "Sem dados suficientes para simular."));
+      return;
+    }
+    const w = data.window_result;
+    const f = data.full_base_result;
+    const diff = Number(data.diff_pnl_brl || 0);
+
+    const makeCard = (title, valTxt, valCls, subTxt) => {
+      const c = node("div", "win-stat-card");
+      c.appendChild(node("h3", "", title));
+      c.appendChild(node("div", `win-val mono ${valCls}`, valTxt));
+      c.appendChild(node("div", "win-sub mono", subTxt));
+      return c;
+    };
+
+    box.appendChild(
+      makeCard(
+        `Janela móvel ${data.window_days}d (últimos ${data.eval_days} dias)`,
+        fmtBRL(w.pnl_brl, true),
+        w.pnl_brl >= 0 ? "pos" : "neg",
+        `${w.win_rate_pct}% acerto · ROI ${w.roi_pct}% · ${w.bets} ap · LL ${Number(w.log_loss).toFixed(4)}`
+      )
+    );
+    box.appendChild(
+      makeCard(
+        `Base inteira (mesmos ${data.eval_days} dias)`,
+        fmtBRL(f.pnl_brl, true),
+        f.pnl_brl >= 0 ? "pos" : "neg",
+        `${f.win_rate_pct}% acerto · ROI ${f.roi_pct}% · ${f.bets} ap · LL ${Number(f.log_loss).toFixed(4)}`
+      )
+    );
+    box.appendChild(
+      makeCard(
+        "Vantagem da janela móvel",
+        fmtBRL(diff, true),
+        diff >= 0 ? "pos" : "neg",
+        `${data.eval_start_date} → ${data.eval_end_date} (${data.total_eval_races} corridas)`
+      )
+    );
+  } catch (err) {
+    box.replaceChildren(node("p", "empty-cell", "Erro ao simular janela móvel."));
+  }
+}
+
+async function applyTrainingWindow(daysVal) {
+  const paper = state.overview?.paper_summary || {};
+  const payload = {
+    bankroll_start: Number(paper.start_bankroll ?? 100),
+    lay_stake: Number(paper.base_lay_stake ?? 2),
+    stake_mode: paper.stake_mode || "dynamic",
+    stake_pct: Number(paper.stake_pct ?? 0.5),
+    stake_floor: Number(paper.stake_floor ?? 2),
+    stake_ceiling: Number(paper.stake_ceiling ?? 50),
+    training_window_days: Math.max(0, Number(daysVal) || 0),
+    reset_live: false,
+  };
+  const btn = byId("btnApplyWindow");
+  if (btn) btn.disabled = true;
+  try {
+    await fetch("/api/settings/bankroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.bankrollInitialized = false;
+    await refreshAll();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.querySelectorAll(".win-preset").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const d = Number(btn.dataset.days);
+    document.querySelectorAll(".win-preset").forEach((b) => b.classList.toggle("is-active", b === btn));
+    if (d === 0) {
+      applyTrainingWindow(0);
+    } else {
+      byId("winPreviewDays").value = String(d);
+      runWindowPreview(d);
+    }
+  });
+});
+
+if (byId("btnPreviewWindow")) {
+  byId("btnPreviewWindow").addEventListener("click", () => {
+    const d = Number(byId("winPreviewDays").value) || 14;
+    document.querySelectorAll(".win-preset").forEach((b) => b.classList.toggle("is-active", Number(b.dataset.days) === d));
+    runWindowPreview(d);
+  });
+}
+
+if (byId("btnApplyWindow")) {
+  byId("btnApplyWindow").addEventListener("click", () => {
+    const activePreset = document.querySelector(".win-preset.is-active");
+    const isFull = activePreset && Number(activePreset.dataset.days) === 0;
+    const d = isFull ? 0 : Math.min(365, Math.max(7, Number(byId("winPreviewDays").value) || 14));
+    applyTrainingWindow(d);
+  });
+}
 
 byId("bankrollForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1249,6 +1383,8 @@ byId("bankrollForm").addEventListener("submit", async (e) => {
   const stakeFloor = parseFloat(byId("cfgStakeFloor").value);
   const stakeCeiling = parseFloat(byId("cfgStakeCeiling").value);
   const layStake = parseFloat(byId("cfgLayStake").value);
+  const windowMode = byId("cfgWindowMode").value;
+  const windowDays = windowMode === "rolling" ? Math.min(365, Math.max(7, parseInt(byId("cfgWindowDays").value, 10) || 30)) : 0;
   const resetLive = byId("cfgResetLive").checked;
   if (!Number.isFinite(bankrollStart) || bankrollStart < 10) return;
   if (stakeMode === "dynamic") {
@@ -1269,6 +1405,7 @@ byId("bankrollForm").addEventListener("submit", async (e) => {
         stake_pct: stakePct,
         stake_floor: stakeFloor,
         stake_ceiling: stakeCeiling,
+        training_window_days: windowDays,
         reset_live: resetLive,
       }),
     });

@@ -239,6 +239,32 @@
             <div id="botChartLegend" class="chart-legend mono"></div>
           </section>
 
+          <section class="surface" id="windowSimCard">
+            <div class="surface-head">
+              <div>
+                <h2>Janela de Treino (Base Inteira vs. Janela Móvel)</h2>
+                <p class="meta-text">Compare quanto a janela móvel de N dias teria lucrado nos últimos N dias frente à base inteira.</p>
+              </div>
+              <span id="botWindowActivePill" class="tag mono">Base inteira</span>
+            </div>
+            <div class="win-controls">
+              <div class="tab-pills" role="group" aria-label="Atalhos de janela móvel">
+                <button type="button" class="tab-pill win-preset" data-days="0">Base inteira</button>
+                <button type="button" class="tab-pill win-preset is-active" data-days="14">14 dias</button>
+                <button type="button" class="tab-pill win-preset" data-days="21">21 dias</button>
+                <button type="button" class="tab-pill win-preset" data-days="30">30 dias</button>
+                <button type="button" class="tab-pill win-preset" data-days="45">45 dias</button>
+              </div>
+              <div class="win-custom">
+                <label for="winPreviewDays" class="sr-only">Dias da janela móvel</label>
+                <input id="winPreviewDays" type="number" min="7" max="180" step="1" value="14" />
+                <button id="btnPreviewWindow" type="button" class="btn btn-outline btn-sm">Simular</button>
+                <button id="btnApplyWindow" type="button" class="btn btn-primary btn-sm">Aplicar janela</button>
+              </div>
+            </div>
+            <div id="winPreviewResult" class="win-preview-grid" aria-live="polite"></div>
+          </section>
+
           <div class="two-col">
             <section class="surface">
               <div class="surface-head">
@@ -530,6 +556,19 @@
         <div>
           <label for="cfgLayStake">Stake Fixa (R$)</label>
           <input id="cfgLayStake" type="number" step="0.5" min="1" value="2" required />
+        </div>
+      </div>
+      <div class="modal-fields">
+        <div>
+          <label for="cfgWindowMode">Base de Treino</label>
+          <select id="cfgWindowMode">
+            <option value="full">Base inteira (todo histórico)</option>
+            <option value="rolling">Janela móvel (N dias)</option>
+          </select>
+        </div>
+        <div id="cfgWindowDaysWrap" hidden>
+          <label for="cfgWindowDays">Janela (dias)</label>
+          <input id="cfgWindowDays" type="number" step="1" min="7" max="365" value="30" />
         </div>
       </div>
       <p id="cfgStakePreview" class="modal-preview mono"></p>

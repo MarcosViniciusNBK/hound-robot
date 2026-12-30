@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +18,15 @@ from sklearn.preprocessing import StandardScaler
 
 from app.adaptive_learner import load_past_error_race_ids
 from app.config import settings
-from app.db import get_conn
+from app.db import get_conn, get_stake_config
 from app.features import FEATURE_LABELS_PT, FEATURE_NAMES, RunnerSample
 from app.gbgb_client import utc_now_iso
-from app.lay_engine import realistic_exchange_lay_odds, select_lay_candidate
+from app.lay_engine import (
+    evaluate_lay_entry,
+    realistic_exchange_lay_odds,
+    resolve_target_stake,
+    select_lay_candidate,
+)
 
 
 @dataclass
@@ -267,11 +273,40 @@ def evaluate_predictions(
     }
 
 
-def train_and_evaluate(db_path: Path, samples: list[RunnerSample]) -> TrainedBundle:
+def _filter_training_window(
+    completed_samples: list[RunnerSample], window_days: int
+) -> list[RunnerSample]:
+    """Slice completed samples to the most recent `window_days` days when > 0."""
+    if window_days <= 0 or not completed_samples:
+        return completed_samples
+    latest_iso = max(s.iso_date for s in completed_samples)
+    try:
+        min_iso = (
+            datetime.strptime(latest_iso, "%Y-%m-%d") - timedelta(days=window_days - 1)
+        ).strftime("%Y-%m-%d")
+    except ValueError:
+        return completed_samples
+    windowed = [s for s in completed_samples if s.iso_date >= min_iso]
+    return windowed if len(windowed) >= 150 else completed_samples
+
+
+def train_and_evaluate(
+    db_path: Path,
+    samples: list[RunnerSample],
+    training_window_days: int | None = None,
+) -> TrainedBundle:
     """Walk-forward time split training to minimize calibration error (log-loss)."""
-    completed = [s for s in samples if s.result_position is not None and s.result_position > 0]
-    if len(completed) < 30:
+    all_completed = [s for s in samples if s.result_position is not None and s.result_position > 0]
+    if len(all_completed) < 30:
         raise ValueError("Dados insuficientes para treinar o modelo (mínimo 30 entradas completas).")
+
+    window_days = (
+        get_stake_config(db_path)["training_window_days"]
+        if training_window_days is None
+        else max(0, int(training_window_days))
+    )
+    completed = _filter_training_window(all_completed, window_days)
+    window_note = f"Janela móvel {window_days}d" if window_days > 0 and len(completed) < len(all_completed) else "Base inteira"
 
     race_order: list[int] = []
     seen = set()
@@ -364,7 +399,7 @@ def train_and_evaluate(db_path: Path, samples: list[RunnerSample]) -> TrainedBun
                 best_metrics["lay_roi_pct"],
                 best_metrics["lay_bets_count"],
                 json.dumps(importances, ensure_ascii=False),
-                "Validação temporal walk-forward com calibração e spread realista",
+                f"Validação temporal walk-forward ({window_note}) com calibração e spread realista",
             ),
         )
         run_id = int(cur.lastrowid)
@@ -392,8 +427,9 @@ def walk_forward_out_of_sample_probs(
     samples: list[RunnerSample],
     model_name: str = "LogisticCalibrated",
     n_blocks: int = 8,
+    training_window_days: int = 0,
 ) -> np.ndarray:
-    """Compute strictly out-of-sample probabilities via expanding chronological blocks."""
+    """Compute strictly out-of-sample probabilities via chronological expanding or rolling window."""
     n = len(samples)
     if n == 0:
         return np.array([], dtype=np.float64)
@@ -431,8 +467,11 @@ def walk_forward_out_of_sample_probs(
             raw_probs[idx] = float(np.clip(1.0 / (1.0 + np.exp(-score)), 0.02, 0.95))
 
     race_to_indices: dict[int, list[int]] = defaultdict(list)
+    race_iso_map: dict[int, str] = {}
     for idx, s in enumerate(samples):
         race_to_indices[s.race_id].append(idx)
+        if s.race_id not in race_iso_map:
+            race_iso_map[s.race_id] = s.iso_date
 
     start = first_eval_idx
     while start < len(race_order):
@@ -440,9 +479,28 @@ def walk_forward_out_of_sample_probs(
         train_races = set(race_order[:start])
         eval_races = set(race_order[start:end])
 
-        train_idx = [
-            i for i, s in enumerate(samples) if s.race_id in train_races and completed_mask[i]
-        ]
+        if training_window_days > 0:
+            cutoff_iso = race_iso_map.get(race_order[start], "")
+            try:
+                min_iso = (
+                    datetime.strptime(cutoff_iso, "%Y-%m-%d") - timedelta(days=training_window_days)
+                ).strftime("%Y-%m-%d")
+                window_idx = [
+                    i
+                    for i, s in enumerate(samples)
+                    if s.race_id in train_races and completed_mask[i] and s.iso_date >= min_iso
+                ]
+            except ValueError:
+                window_idx = []
+            train_idx = (
+                window_idx
+                if len(window_idx) >= 150
+                else [i for i, s in enumerate(samples) if s.race_id in train_races and completed_mask[i]]
+            )
+        else:
+            train_idx = [
+                i for i, s in enumerate(samples) if s.race_id in train_races and completed_mask[i]
+            ]
         eval_idx = [i for i, s in enumerate(samples) if s.race_id in eval_races]
 
         if len(train_idx) >= 25 and len(np.unique(y_all[train_idx])) >= 2 and eval_idx:
@@ -457,3 +515,166 @@ def walk_forward_out_of_sample_probs(
         start = end
 
     return normalize_race_probabilities(samples, raw_probs)
+
+
+def _simulate_strategy_on_eval(
+    eval_samples: list[RunnerSample],
+    eval_probs: list[float],
+    stake_cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Evaluate out-of-sample predictions with current stake floor/ceiling rules."""
+    y_true = np.array([s.is_winner for s in eval_samples], dtype=np.int32)
+    probs_arr = np.clip(np.array(eval_probs, dtype=np.float64), 1e-5, 1.0 - 1e-5)
+    ll = float(log_loss(y_true, probs_arr, labels=[0, 1]))
+    bs = float(brier_score_loss(y_true, probs_arr))
+
+    by_race: dict[int, list[tuple[RunnerSample, float]]] = defaultdict(list)
+    for s, p in zip(eval_samples, eval_probs):
+        by_race[s.race_id].append((s, p))
+    ordered_races = sorted(by_race.items(), key=lambda kv: (kv[1][0][0].race_dt, kv[0]))
+
+    bankroll_start = float(stake_cfg.get("bankroll_start", settings.virtual_bankroll_start))
+    bankroll = bankroll_start
+    bets = 0
+    won = 0
+    lost = 0
+    risked = 0.0
+    commission = settings.exchange_commission
+
+    for _, items in ordered_races:
+        ordered = sorted(items, key=lambda x: x[1], reverse=True)
+        cand, wp = select_lay_candidate(ordered)
+        if cand.decimal_odds is None:
+            continue
+        sim_odds, _ = realistic_exchange_lay_odds(cand.decimal_odds, wp)
+        target_stk = resolve_target_stake(
+            max(bankroll, 10.0),
+            float(stake_cfg.get("lay_stake", settings.virtual_lay_stake)),
+            stake_mode=str(stake_cfg.get("stake_mode", settings.stake_mode)),
+            stake_pct=float(stake_cfg.get("stake_pct", settings.dynamic_stake_pct)),
+            stake_floor=float(stake_cfg.get("stake_floor", settings.min_lay_stake)),
+            stake_ceiling=float(stake_cfg.get("stake_ceiling", settings.max_lay_stake)),
+        )
+        ok, stk, liab, _, _ = evaluate_lay_entry(cand, wp, sim_odds, target_stk, max(bankroll, 10.0))
+        if not ok:
+            continue
+        bets += 1
+        risked += liab
+        if cand.is_winner == 0:
+            won += 1
+            bankroll = round(bankroll + stk * (1.0 - commission), 2)
+        else:
+            lost += 1
+            bankroll = round(bankroll - liab, 2)
+
+    pnl = round(bankroll - bankroll_start, 2)
+    return {
+        "bets": bets,
+        "won_bets": won,
+        "lost_bets": lost,
+        "win_rate_pct": round((won / bets) * 100.0, 2) if bets else 0.0,
+        "pnl_brl": pnl,
+        "roi_pct": round((pnl / risked) * 100.0, 2) if risked > 0 else 0.0,
+        "log_loss": round(ll, 4),
+        "brier_score": round(bs, 4),
+        "bankroll_end_brl": round(bankroll, 2),
+    }
+
+
+def simulate_rolling_window_comparison(
+    db_path: Path,
+    samples: list[RunnerSample],
+    window_days: int,
+) -> dict[str, Any]:
+    """
+    Compare a rolling training window of `window_days` days vs full-history training
+    strictly out-of-sample over the most recent `window_days` days.
+    """
+    stake_cfg = get_stake_config(db_path)
+    completed = [s for s in samples if s.result_position is not None and s.result_position > 0]
+    by_race: dict[int, list[RunnerSample]] = defaultdict(list)
+    for s in completed:
+        by_race[s.race_id].append(s)
+
+    valid_dates = sorted({r[0].iso_date for r in by_race.values() if any(x.is_winner == 1 for x in r)})
+    if not valid_dates:
+        return {"available": False, "reason": "Sem corridas concluídas suficientes para simular."}
+
+    end_iso = valid_dates[-1]
+    start_iso = (
+        datetime.strptime(end_iso, "%Y-%m-%d") - timedelta(days=max(1, window_days) - 1)
+    ).strftime("%Y-%m-%d")
+    eval_dates = [d for d in valid_dates if d >= start_iso]
+    if not eval_dates:
+        eval_dates = valid_dates[-min(len(valid_dates), window_days):]
+
+    step_days = max(2, (len(eval_dates) + 2) // 3)
+    win_eval_samples: list[RunnerSample] = []
+    win_eval_probs: list[float] = []
+    full_eval_samples: list[RunnerSample] = []
+    full_eval_probs: list[float] = []
+
+    for idx in range(0, len(eval_dates), step_days):
+        block_dates = set(eval_dates[idx : idx + step_days])
+        cutoff = eval_dates[idx]
+        min_train_iso = (
+            datetime.strptime(cutoff, "%Y-%m-%d") - timedelta(days=window_days)
+        ).strftime("%Y-%m-%d")
+
+        full_train = [
+            s for s in completed if s.iso_date < cutoff and any(x.is_winner == 1 for x in by_race[s.race_id])
+        ]
+        win_train = [s for s in full_train if s.iso_date >= min_train_iso]
+        if len(win_train) < 150:
+            win_train = full_train
+
+        test_block = [
+            s for s in completed if s.iso_date in block_dates and any(x.is_winner == 1 for x in by_race[s.race_id])
+        ]
+        if len(full_train) < 30 or not test_block:
+            continue
+
+        X_te = np.vstack([s.features for s in test_block])
+        for train_subset, out_samples, out_probs in (
+            (win_train, win_eval_samples, win_eval_probs),
+            (full_train, full_eval_samples, full_eval_probs),
+        ):
+            y_tr = np.array([s.is_winner for s in train_subset], dtype=np.int32)
+            if len(np.unique(y_tr)) < 2:
+                continue
+            X_tr = np.vstack([s.features for s in train_subset])
+            sw = np.linspace(0.85, 1.15, len(train_subset), dtype=np.float64)
+            est = _build_calibrated_gbdt() if len(train_subset) >= 350 else _build_logistic()
+            _fit_estimator(est, X_tr, y_tr, sample_weight=sw)
+            raw_p = est.predict_proba(X_te)[:, 1]
+            norm_p = normalize_race_probabilities(test_block, raw_p)
+            out_samples.extend(test_block)
+            out_probs.extend(norm_p.tolist())
+
+    if not win_eval_samples or not full_eval_samples:
+        return {
+            "available": False,
+            "window_days": window_days,
+            "reason": "Histórico anterior insuficiente para comparar a janela escolhida.",
+        }
+
+    win_res = _simulate_strategy_on_eval(win_eval_samples, win_eval_probs, stake_cfg)
+    full_res = _simulate_strategy_on_eval(full_eval_samples, full_eval_probs, stake_cfg)
+    eval_races = len({s.race_id for s in win_eval_samples})
+
+    return {
+        "available": True,
+        "window_days": window_days,
+        "eval_start_date": eval_dates[0],
+        "eval_end_date": eval_dates[-1],
+        "eval_days": len(eval_dates),
+        "total_eval_races": eval_races,
+        "window_result": win_res,
+        "full_base_result": full_res,
+        "diff_pnl_brl": round(win_res["pnl_brl"] - full_res["pnl_brl"], 2),
+        "stake_mode": stake_cfg["stake_mode"],
+        "stake_pct": stake_cfg["stake_pct"],
+        "stake_floor": stake_cfg["stake_floor"],
+        "stake_ceiling": stake_cfg["stake_ceiling"],
+        "bankroll_start": stake_cfg["bankroll_start"],
+    }

@@ -28,6 +28,7 @@ class Settings:
     dynamic_stake_pct: float = 0.5
     min_lay_stake: float = 2.0
     max_lay_stake: float = 50.0
+    training_window_days: int = 0  # 0 = full history; >0 = rolling last N days for training
     exchange_commission: float = 0.05
     lay_spread_pct: float = 0.05
     lay_slippage_ticks: int = 1

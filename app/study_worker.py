@@ -9,7 +9,7 @@ from fastapi import WebSocket
 
 from app.betfair_hist import import_betfair_directory
 from app.config import settings
-from app.db import get_conn, log_study_event, prune_database_bloat
+from app.db import get_conn, get_stake_config, log_study_event, prune_database_bloat
 from app.features import build_chronological_dataset
 from app.gbgb_client import (
     GBGBClient,
@@ -190,13 +190,16 @@ class StudyCoordinator:
             self._update_status_sync("idle", 100, "Aguardando mais corridas para treinar.", running=False)
             return {"status": "insufficient_data", "samples": len(samples)}
 
+        stake_cfg = get_stake_config(settings.db_path)
+        win_days = int(stake_cfg.get("training_window_days", 0))
         self._update_status_sync("treino", 76, "Treinando modelo probabilístico e minimizando Log-Loss...")
-        bundle = train_and_evaluate(settings.db_path, samples)
+        bundle = train_and_evaluate(settings.db_path, samples, training_window_days=win_days)
+        win_tag = f" | Janela {win_days}d" if win_days > 0 else " | Base inteira"
         self._log_sync(
             "SUCCESS",
             "treino",
             (
-                f"Modelo {bundle.model_name} (#{bundle.model_run_id}) calibrado: "
+                f"Modelo {bundle.model_name} (#{bundle.model_run_id}) calibrado{win_tag}: "
                 f"Log-Loss={bundle.metrics['log_loss']} | "
                 f"Acerto Lay={bundle.metrics['lay_accuracy']}% | "
                 f"ROI Val={bundle.metrics['lay_roi_pct']}%"
@@ -205,7 +208,11 @@ class StudyCoordinator:
         )
 
         self._update_status_sync("previsao", 90, "Gerando previsões honestas (walk-forward) e seleção Lay...")
-        oos_probs = walk_forward_out_of_sample_probs(samples, model_name=bundle.model_name)
+        oos_probs = walk_forward_out_of_sample_probs(
+            samples,
+            model_name=bundle.model_name,
+            training_window_days=win_days,
+        )
         summary = persist_predictions_and_paper_bets(
             settings.db_path,
             samples,

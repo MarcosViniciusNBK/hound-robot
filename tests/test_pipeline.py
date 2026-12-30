@@ -592,3 +592,57 @@ def test_dynamic_stake_floor_and_ceiling(tmp_path: Path, monkeypatch) -> None:
         assert ovj["paper_summary"]["lay_stake"] == 5.0
         assert ovj["simulation_rules"]["stake_floor"] == 3.0
         assert ovj["simulation_rules"]["stake_ceiling"] == 25.0
+
+
+def test_training_window_optional_and_preview(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    from fastapi.testclient import TestClient
+    from app.main import app, _WINDOW_PREVIEW_CACHE
+    from app.model import _filter_training_window
+
+    _WINDOW_PREVIEW_CACHE.clear()
+    db_file = tmp_path / "test_window.db"
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "db_path", db_file)
+    monkeypatch.setattr(settings, "models_dir", models_dir)
+
+    init_db(db_file)
+    base_dt = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    for offset in range(25):
+        day_str = (base_dt + timedelta(days=offset)).strftime("%d/%m/%Y")
+        store_meeting_payload(db_file, _make_synthetic_meeting(900 + offset, day_str, n_races=4))
+
+    samples, _ = build_chronological_dataset(db_file)
+    completed = [s for s in samples if s.result_position and s.result_position > 0]
+    sliced_10 = _filter_training_window(completed, 10)
+    assert len(sliced_10) >= 150 and len(sliced_10) < len(completed)
+    assert _filter_training_window(completed, 0) == completed
+
+    with TestClient(app) as client:
+        # 1) Preview 14-day rolling window vs full history
+        prev = client.get("/api/analytics/window-preview?days=14")
+        assert prev.status_code == 200
+        pj = prev.json()
+        assert pj["available"] is True
+        assert pj["window_days"] == 14
+        assert pj["eval_days"] == 14
+        assert "pnl_brl" in pj["window_result"]
+        assert "pnl_brl" in pj["full_base_result"]
+        assert "diff_pnl_brl" in pj
+
+        # 2) Enable 14-day rolling window, then switch back to 0 (full history)
+        r1 = client.post(
+            "/api/settings/bankroll",
+            json={"bankroll_start": 100.0, "lay_stake": 2.0, "training_window_days": 14, "reset_live": False},
+        )
+        assert r1.status_code == 200
+        assert r1.json()["training_window_days"] == 14
+        assert client.get("/api/overview").json()["simulation_rules"]["training_window_days"] == 14
+
+        r0 = client.post(
+            "/api/settings/bankroll",
+            json={"bankroll_start": 100.0, "lay_stake": 2.0, "training_window_days": 0, "reset_live": False},
+        )
+        assert r0.status_code == 200
+        assert r0.json()["training_window_days"] == 0

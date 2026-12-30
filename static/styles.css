@@ -1097,6 +1097,60 @@ input[type="number"] {
   gap: 8px;
 }
 
+.win-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.win-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.win-custom input {
+  width: 78px;
+}
+
+.win-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.win-stat-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.win-stat-card h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.win-stat-card .win-val {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.win-stat-card .win-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 820px) {
+  .win-preview-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 .mobile-only { display: none; }
 
 @media (max-width: 1060px) {
