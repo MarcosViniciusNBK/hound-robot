@@ -104,11 +104,15 @@ byId("btnMobileMenu").addEventListener("click", () => {
 
 byId("btnJumpRaces").addEventListener("click", () => activateTab(byId("tabBtn-races")));
 byId("btnJumpBot").addEventListener("click", () => activateTab(byId("tabBtn-bot")));
+byId("btnOpenBankrollModal").addEventListener("click", () => activateTab(byId("tabBtn-settings")));
 
-const modal = byId("bankrollModal");
-byId("btnOpenBankrollModal").addEventListener("click", () => modal.showModal());
-byId("btnCloseModal").addEventListener("click", () => modal.close());
-byId("btnCancelModal").addEventListener("click", () => modal.close());
+if (byId("btnJumpWindowSim")) {
+  byId("btnJumpWindowSim").addEventListener("click", () => {
+    activateTab(byId("tabBtn-bot"));
+    const card = byId("windowSimCard");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
 
 function updateStatusBanner(status) {
   if (!status) return;
@@ -690,6 +694,25 @@ function renderRiskAndCalibration(rules, bt, buckets) {
     `Profit Factor ${b.profit_factor ?? 0}`,
     `Expectativa ${fmtBRL(b.expectancy_brl ?? 0, true)}`,
   ].filter(Boolean).forEach((txt) => bar.appendChild(node("span", "", txt)));
+
+  const rulesGrid = byId("settingsRulesGrid");
+  if (rulesGrid) {
+    rulesGrid.replaceChildren();
+    const specs = [
+      ["Stake Ativa", stakeRuleTxt],
+      ["Base de Treino", (r.training_window_days ?? 0) > 0 ? `Janela móvel (${r.training_window_days} dias)` : "Base inteira"],
+      ["Comissão Exchange", `${r.commission_pct ?? 5}% sobre lucro`],
+      ["Spread & Slippage", `+${r.spread_pct ?? 5}% + ${r.slippage_ticks ?? 1} tick`],
+      ["Faixa de Odd Lay", `${r.min_lay_odds ?? 2.8} – ${r.max_lay_odds ?? 12}`],
+      ["Risco Máx. / Corrida", `${r.max_risk_pct ?? 15}% da banca (mín. ${r.min_prior_runs ?? 2} corridas/galgo)`],
+    ];
+    specs.forEach(([k, v]) => {
+      const card = node("div", "rule-spec-card");
+      card.appendChild(node("span", "rule-k", k));
+      card.appendChild(node("span", "rule-v mono", v));
+      rulesGrid.appendChild(card);
+    });
+  }
 
   const calBody = byId("calibrationBody");
   calBody.replaceChildren();
@@ -1422,9 +1445,11 @@ byId("bankrollForm").addEventListener("submit", async (e) => {
     return;
   }
   const btn = byId("btnSaveBankroll");
+  const stEl = byId("cfgSaveStatus");
   btn.disabled = true;
+  if (stEl) stEl.textContent = "Salvando...";
   try {
-    await fetch("/api/settings/bankroll", {
+    const resp = await fetch("/api/settings/bankroll", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1438,9 +1463,12 @@ byId("bankrollForm").addEventListener("submit", async (e) => {
         reset_live: resetLive,
       }),
     });
+    if (!resp.ok) throw new Error("Falha ao salvar");
     state.bankrollInitialized = false;
-    modal.close();
     await refreshAll();
+    if (stEl) stEl.textContent = "Configurações salvas!";
+  } catch (err) {
+    if (stEl) stEl.textContent = "Erro ao salvar configurações.";
   } finally {
     btn.disabled = false;
   }
@@ -1541,6 +1569,24 @@ byId("btnImportBf").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+if (byId("btnRunCheckpoint")) {
+  byId("btnRunCheckpoint").addEventListener("click", async () => {
+    const btn = byId("btnRunCheckpoint");
+    const st = byId("checkpointStatus");
+    btn.disabled = true;
+    if (st) st.textContent = "Gerando snapshot compactado...";
+    try {
+      const resp = await fetch("/api/admin/checkpoint", { method: "POST" });
+      const data = await resp.json();
+      if (st) st.textContent = data.ok ? "Backup .db.gz atualizado com sucesso." : "Falha no checkpoint.";
+    } catch (err) {
+      if (st) st.textContent = "Erro ao executar checkpoint.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
 
 byId("dateSelect").addEventListener("change", async (e) => {
   state.selectedDate = e.target.value;

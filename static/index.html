@@ -26,14 +26,10 @@
       </div>
 
       <nav class="nav-list" role="tablist" aria-label="Seções">
+        <span class="nav-group-label">Operação</span>
         <button id="tabBtn-overview" class="nav-link is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview" data-title="Dashboard">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span class="nav-label">Dashboard</span>
-        </button>
-
-        <button id="tabBtn-bot" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-bot" data-tab="bot" data-title="Robô" tabindex="-1">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/></svg>
-          <span class="nav-label">Robô</span>
         </button>
 
         <button id="tabBtn-races" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-races" data-tab="races" data-title="Corridas" tabindex="-1">
@@ -42,14 +38,25 @@
           <span id="navUpcomingPill" class="nav-count mono" hidden>0</span>
         </button>
 
-        <button id="tabBtn-performance" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-performance" data-tab="performance" data-title="Risco" tabindex="-1">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M18 9l-5 5-4-4-3 3"/></svg>
-          <span class="nav-label">Risco</span>
+        <button id="tabBtn-bot" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-bot" data-tab="bot" data-title="Robô & ML" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/></svg>
+          <span class="nav-label">Robô &amp; ML</span>
         </button>
 
-        <button id="tabBtn-tools" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-tools" data-tab="tools" data-title="Simulador" tabindex="-1">
+        <button id="tabBtn-performance" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-performance" data-tab="performance" data-title="Risco & Auditoria" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M18 9l-5 5-4-4-3 3"/></svg>
+          <span class="nav-label">Risco &amp; Auditoria</span>
+        </button>
+
+        <span class="nav-group-label nav-group-gap">Sistema</span>
+        <button id="tabBtn-tools" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-tools" data-tab="tools" data-title="Ferramentas" tabindex="-1">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          <span class="nav-label">Simulador</span>
+          <span class="nav-label">Ferramentas</span>
+        </button>
+
+        <button id="tabBtn-settings" class="nav-link" type="button" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings" data-title="Configurações" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label">Configurações</span>
         </button>
       </nav>
 
@@ -501,15 +508,6 @@
             </div>
           </section>
 
-          <section class="surface">
-            <div class="surface-head">
-              <h2>Betfair Historical Data</h2>
-              <button id="btnImportBf" type="button" class="btn btn-outline btn-sm">Importar pasta</button>
-            </div>
-            <p id="bfHistDesc" class="meta-text mono">—</p>
-            <span id="bfImportStatus" class="meta-text mono" aria-live="polite"></span>
-          </section>
-
           <section class="surface surface-flush">
             <div class="surface-head pad-head">
               <h2>Logs do Bot</h2>
@@ -517,72 +515,114 @@
             <div id="liveLogsList" class="logs-list" aria-live="polite"></div>
           </section>
         </section>
+
+        <!-- CONFIGURAÇÕES -->
+        <section id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tabBtn-settings" hidden>
+          <section class="surface">
+            <div class="surface-head">
+              <div>
+                <h2>Gestão de Banca, Stake &amp; Base de Treino</h2>
+                <p class="meta-text">Configure o modo de stake (dinâmica com piso/teto ou fixa) e o histórico utilizado no treino.</p>
+              </div>
+              <button id="btnJumpWindowSim" type="button" class="btn btn-outline btn-sm">Simular janelas no Robô</button>
+            </div>
+
+            <form id="bankrollForm" class="settings-form">
+              <div class="modal-fields">
+                <div>
+                  <label for="cfgBankrollStart">Banca Inicial (R$)</label>
+                  <input id="cfgBankrollStart" type="number" step="10" min="10" value="100" required />
+                </div>
+                <div>
+                  <label for="cfgStakeMode">Modo de Stake</label>
+                  <select id="cfgStakeMode">
+                    <option value="dynamic">Dinâmica (% da banca)</option>
+                    <option value="fixed">Fixa (R$)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="cfgDynamicFields" class="modal-fields">
+                <div>
+                  <label for="cfgStakePct">% da Banca</label>
+                  <input id="cfgStakePct" type="number" step="0.05" min="0.05" max="20" value="0.5" required />
+                </div>
+                <div>
+                  <label for="cfgStakeFloor">Piso (R$)</label>
+                  <input id="cfgStakeFloor" type="number" step="0.5" min="1" value="2" required />
+                </div>
+                <div>
+                  <label for="cfgStakeCeiling">Teto (R$)</label>
+                  <input id="cfgStakeCeiling" type="number" step="1" min="1" value="50" required />
+                </div>
+              </div>
+
+              <div id="cfgFixedField" class="modal-fields" hidden>
+                <div>
+                  <label for="cfgLayStake">Stake Fixa (R$)</label>
+                  <input id="cfgLayStake" type="number" step="0.5" min="1" value="2" required />
+                </div>
+              </div>
+
+              <div class="modal-fields">
+                <div>
+                  <label for="cfgWindowMode">Base de Treino do Modelo</label>
+                  <select id="cfgWindowMode">
+                    <option value="full">Base inteira (todo histórico)</option>
+                    <option value="rolling">Janela móvel (N dias)</option>
+                  </select>
+                </div>
+                <div id="cfgWindowDaysWrap" hidden>
+                  <label for="cfgWindowDays">Janela móvel (dias)</label>
+                  <input id="cfgWindowDays" type="number" step="1" min="7" max="365" value="30" />
+                </div>
+              </div>
+
+              <p id="cfgStakePreview" class="modal-preview mono"></p>
+
+              <div class="settings-footer">
+                <label class="modal-check settings-check">
+                  <input id="cfgResetLive" type="checkbox" />
+                  <span>Reiniciar histórico ao vivo (zerar apostas)</span>
+                </label>
+                <div class="settings-save-group">
+                  <span id="cfgSaveStatus" class="meta-text mono" aria-live="polite"></span>
+                  <button id="btnSaveBankroll" type="submit" class="btn btn-primary btn-sm">Salvar configurações</button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <section class="surface">
+            <div class="surface-head">
+              <h2>Parâmetros do Motor &amp; Exchange</h2>
+              <span class="tag mono">Ativo em produção</span>
+            </div>
+            <div id="settingsRulesGrid" class="settings-rules-grid"></div>
+          </section>
+
+          <div class="two-col">
+            <section class="surface">
+              <div class="surface-head">
+                <h2>Betfair Historical Data</h2>
+                <button id="btnImportBf" type="button" class="btn btn-outline btn-sm">Importar pasta</button>
+              </div>
+              <p id="bfHistDesc" class="meta-text mono">—</p>
+              <span id="bfImportStatus" class="meta-text mono" aria-live="polite"></span>
+            </section>
+
+            <section class="surface">
+              <div class="surface-head">
+                <h2>Backup &amp; Banco SQLite</h2>
+                <button id="btnRunCheckpoint" type="button" class="btn btn-outline btn-sm">Gerar backup (.db.gz)</button>
+              </div>
+              <p class="meta-text">Executa limpeza de logs antigos, checkpoint WAL e exporta o snapshot compactado para o GitHub.</p>
+              <span id="checkpointStatus" class="meta-text mono" aria-live="polite"></span>
+            </section>
+          </div>
+        </section>
       </main>
     </div>
   </div>
-
-  <dialog id="bankrollModal" class="modal" aria-labelledby="bankrollModalTitle">
-    <form id="bankrollForm" class="modal-card" method="dialog">
-      <div class="modal-head">
-        <h2 id="bankrollModalTitle">Configurar Banca</h2>
-        <button id="btnCloseModal" type="button" class="icon-btn" aria-label="Fechar">✕</button>
-      </div>
-      <div class="modal-fields">
-        <div>
-          <label for="cfgBankrollStart">Banca Inicial (R$)</label>
-          <input id="cfgBankrollStart" type="number" step="10" min="10" value="100" required />
-        </div>
-        <div>
-          <label for="cfgStakeMode">Modo de Stake</label>
-          <select id="cfgStakeMode">
-            <option value="dynamic">Dinâmica (% da banca)</option>
-            <option value="fixed">Fixa (R$)</option>
-          </select>
-        </div>
-      </div>
-      <div id="cfgDynamicFields" class="modal-fields">
-        <div>
-          <label for="cfgStakePct">% da Banca</label>
-          <input id="cfgStakePct" type="number" step="0.05" min="0.05" max="20" value="0.5" required />
-        </div>
-        <div>
-          <label for="cfgStakeFloor">Piso (R$)</label>
-          <input id="cfgStakeFloor" type="number" step="0.5" min="1" value="2" required />
-        </div>
-        <div>
-          <label for="cfgStakeCeiling">Teto (R$)</label>
-          <input id="cfgStakeCeiling" type="number" step="1" min="1" value="50" required />
-        </div>
-      </div>
-      <div id="cfgFixedField" class="modal-fields" hidden>
-        <div>
-          <label for="cfgLayStake">Stake Fixa (R$)</label>
-          <input id="cfgLayStake" type="number" step="0.5" min="1" value="2" required />
-        </div>
-      </div>
-      <div class="modal-fields">
-        <div>
-          <label for="cfgWindowMode">Base de Treino</label>
-          <select id="cfgWindowMode">
-            <option value="full">Base inteira (todo histórico)</option>
-            <option value="rolling">Janela móvel (N dias)</option>
-          </select>
-        </div>
-        <div id="cfgWindowDaysWrap" hidden>
-          <label for="cfgWindowDays">Janela (dias)</label>
-          <input id="cfgWindowDays" type="number" step="1" min="7" max="365" value="30" />
-        </div>
-      </div>
-      <p id="cfgStakePreview" class="modal-preview mono"></p>
-      <label class="modal-check">
-        <input id="cfgResetLive" type="checkbox" />
-        <span>Reiniciar histórico ao vivo (zerar apostas)</span>
-      </label>
-      <div class="modal-actions">
-        <button id="btnCancelModal" type="button" class="btn btn-outline btn-sm">Cancelar</button>
-        <button id="btnSaveBankroll" type="submit" class="btn btn-primary btn-sm">Salvar regras</button>
-      </div>
-    </form>
-  </dialog>
 </body>
 </html>
