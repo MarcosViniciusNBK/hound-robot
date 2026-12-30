@@ -1147,6 +1147,10 @@ input[type="number"] {
   color: var(--text-secondary);
 }
 
+.win-preview-meta {
+  margin: 10px 0 0;
+}
+
 @media (max-width: 820px) {
   .win-preview-grid { grid-template-columns: minmax(0, 1fr); }
 }

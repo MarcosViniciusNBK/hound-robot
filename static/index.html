@@ -259,10 +259,12 @@
                 <label for="winPreviewDays" class="sr-only">Dias da janela móvel</label>
                 <input id="winPreviewDays" type="number" min="7" max="180" step="1" value="14" />
                 <button id="btnPreviewWindow" type="button" class="btn btn-outline btn-sm">Simular</button>
+                <button id="btnRefreshWindow" type="button" class="btn btn-outline btn-sm">Atualizar cálculo</button>
                 <button id="btnApplyWindow" type="button" class="btn btn-primary btn-sm">Aplicar janela</button>
               </div>
             </div>
             <div id="winPreviewResult" class="win-preview-grid" aria-live="polite"></div>
+            <p id="winPreviewMeta" class="meta-text mono win-preview-meta"></p>
           </section>
 
           <div class="two-col">

@@ -305,6 +305,33 @@ def save_bankroll_config(
             )
 
 
+def get_window_preview_cache(db_path: Path) -> dict[str, Any]:
+    """Load persisted rolling-window simulation results keyed by day window."""
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'window_preview_cache'"
+        ).fetchone()
+    if not row or not row["value"]:
+        return {}
+    try:
+        parsed = json.loads(row["value"])
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_window_preview_entry(db_path: Path, window_days: int, payload: dict[str, Any]) -> None:
+    """Persist a single rolling-window preview result in app_settings."""
+    cache = get_window_preview_cache(db_path)
+    cache[str(int(window_days))] = payload
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('window_preview_cache', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(cache, ensure_ascii=False),),
+        )
+
+
 @contextmanager
 def get_conn(db_path: Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(db_path, timeout=30.0)

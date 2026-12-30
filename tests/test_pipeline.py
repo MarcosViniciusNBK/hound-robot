@@ -597,10 +597,9 @@ def test_dynamic_stake_floor_and_ceiling(tmp_path: Path, monkeypatch) -> None:
 def test_training_window_optional_and_preview(tmp_path: Path, monkeypatch) -> None:
     from datetime import datetime, timedelta, timezone
     from fastapi.testclient import TestClient
-    from app.main import app, _WINDOW_PREVIEW_CACHE
+    from app.main import app
     from app.model import _filter_training_window
 
-    _WINDOW_PREVIEW_CACHE.clear()
     db_file = tmp_path / "test_window.db"
     models_dir = tmp_path / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -620,16 +619,27 @@ def test_training_window_optional_and_preview(tmp_path: Path, monkeypatch) -> No
     assert _filter_training_window(completed, 0) == completed
 
     with TestClient(app) as client:
-        # 1) Preview 14-day rolling window vs full history
+        # 1) Preview 14-day rolling window computes once, persists in SQLite, and returns cached thereafter
         prev = client.get("/api/analytics/window-preview?days=14")
         assert prev.status_code == 200
         pj = prev.json()
         assert pj["available"] is True
+        assert pj["from_cache"] is False
         assert pj["window_days"] == 14
         assert pj["eval_days"] == 14
         assert "pnl_brl" in pj["window_result"]
         assert "pnl_brl" in pj["full_base_result"]
         assert "diff_pnl_brl" in pj
+
+        prev2 = client.get("/api/analytics/window-preview?days=14")
+        assert prev2.status_code == 200
+        pj2 = prev2.json()
+        assert pj2["from_cache"] is True
+        assert pj2["cached_at"] == pj["cached_at"]
+
+        prev3 = client.get("/api/analytics/window-preview?days=14&refresh=true")
+        assert prev3.status_code == 200
+        assert prev3.json()["from_cache"] is False
 
         # 2) Enable 14-day rolling window, then switch back to 0 (full history)
         r1 = client.post(

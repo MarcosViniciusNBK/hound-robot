@@ -1264,17 +1264,26 @@ function syncStakeModalUI() {
   if (el) el.addEventListener("change", syncStakeModalUI);
 });
 
-async function runWindowPreview(days) {
+async function runWindowPreview(days, forceRefresh = false) {
   const box = byId("winPreviewResult");
+  const metaEl = byId("winPreviewMeta");
   if (!box) return;
   const safeDays = Math.min(180, Math.max(7, Number(days) || 14));
-  box.replaceChildren(node("p", "empty-cell", `Simulando janela de ${safeDays} dias nos últimos ${safeDays} dias...`));
+  const refreshBtn = byId("btnRefreshWindow");
+  const simBtn = byId("btnPreviewWindow");
+  if (refreshBtn) refreshBtn.disabled = true;
+  if (simBtn) simBtn.disabled = true;
+  if (forceRefresh) {
+    box.replaceChildren(node("p", "empty-cell", `Recalculando janela de ${safeDays} dias...`));
+  }
   try {
-    const res = await fetch(`/api/analytics/window-preview?days=${safeDays}`);
+    const url = `/api/analytics/window-preview?days=${safeDays}${forceRefresh ? "&refresh=true" : ""}`;
+    const res = await fetch(url);
     const data = await res.json();
     box.replaceChildren();
     if (!data.available) {
       box.appendChild(node("p", "empty-cell", data.reason || "Sem dados suficientes para simular."));
+      if (metaEl) metaEl.textContent = "";
       return;
     }
     const w = data.window_result;
@@ -1313,8 +1322,20 @@ async function runWindowPreview(days) {
         `${data.eval_start_date} → ${data.eval_end_date} (${data.total_eval_races} corridas)`
       )
     );
+    if (metaEl) {
+      const savedTxt = data.cached_at ? fmtShortDateTime(data.cached_at) : "agora";
+      const srcTxt = data.from_cache ? "Resultado salvo" : "Recalculado";
+      const stkInfo =
+        data.stake_mode === "fixed"
+          ? "stake fixa"
+          : `stake ${data.stake_pct}% (R$ ${data.stake_floor}–R$ ${data.stake_ceiling})`;
+      metaEl.textContent = `${srcTxt} em ${savedTxt} · ${stkInfo} · Só recalcula ao clicar em "Atualizar cálculo".`;
+    }
   } catch (err) {
     box.replaceChildren(node("p", "empty-cell", "Erro ao simular janela móvel."));
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
+    if (simBtn) simBtn.disabled = false;
   }
 }
 
@@ -1353,7 +1374,7 @@ document.querySelectorAll(".win-preset").forEach((btn) => {
       applyTrainingWindow(0);
     } else {
       byId("winPreviewDays").value = String(d);
-      runWindowPreview(d);
+      runWindowPreview(d, false);
     }
   });
 });
@@ -1362,7 +1383,15 @@ if (byId("btnPreviewWindow")) {
   byId("btnPreviewWindow").addEventListener("click", () => {
     const d = Number(byId("winPreviewDays").value) || 14;
     document.querySelectorAll(".win-preset").forEach((b) => b.classList.toggle("is-active", Number(b.dataset.days) === d));
-    runWindowPreview(d);
+    runWindowPreview(d, false);
+  });
+}
+
+if (byId("btnRefreshWindow")) {
+  byId("btnRefreshWindow").addEventListener("click", () => {
+    const d = Number(byId("winPreviewDays").value) || 14;
+    document.querySelectorAll(".win-preset").forEach((b) => b.classList.toggle("is-active", Number(b.dataset.days) === d));
+    runWindowPreview(d, true);
   });
 }
 

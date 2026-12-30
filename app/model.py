@@ -644,7 +644,7 @@ def simulate_rolling_window_comparison(
                 continue
             X_tr = np.vstack([s.features for s in train_subset])
             sw = np.linspace(0.85, 1.15, len(train_subset), dtype=np.float64)
-            est = _build_calibrated_gbdt() if len(train_subset) >= 350 else _build_logistic()
+            est = _build_gbdt() if len(train_subset) >= 350 else _build_logistic()
             _fit_estimator(est, X_tr, y_tr, sample_weight=sw)
             raw_p = est.predict_proba(X_te)[:, 1]
             norm_p = normalize_race_probabilities(test_block, raw_p)
@@ -677,4 +677,5 @@ def simulate_rolling_window_comparison(
         "stake_floor": stake_cfg["stake_floor"],
         "stake_ceiling": stake_cfg["stake_ceiling"],
         "bankroll_start": stake_cfg["bankroll_start"],
+        "cached_at": utc_now_iso(),
     }

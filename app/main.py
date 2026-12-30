@@ -20,9 +20,11 @@ from app.db import (
     export_compressed_backup,
     get_conn,
     get_stake_config,
+    get_window_preview_cache,
     init_db,
     prune_database_bloat,
     save_bankroll_config,
+    save_window_preview_entry,
 )
 from app.features import build_chronological_dataset
 from app.lay_engine import (
@@ -44,7 +46,6 @@ from app.study_worker import coordinator
 
 
 STATIC_DIR = BASE_DIR / "static"
-_WINDOW_PREVIEW_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 class StudyTriggerRequest(BaseModel):
@@ -828,7 +829,6 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
         return summary_out
 
     summary = await asyncio.to_thread(_recompute_blocking)
-    _WINDOW_PREVIEW_CACHE.clear()
     await coordinator.ws_manager.broadcast(
         {"type": "study_complete", "summary": summary, "status": dict(coordinator.state)}
     )
@@ -846,40 +846,23 @@ async def update_bankroll_settings(req: BankrollConfigRequest) -> dict[str, Any]
 
 
 @app.get("/api/analytics/window-preview")
-async def preview_rolling_window(days: int = Query(default=14, ge=7, le=180)) -> dict[str, Any]:
-    stake_cfg = get_stake_config(settings.db_path)
-    with get_conn(settings.db_path) as conn:
-        row = conn.execute(
-            "SELECT MAX(race_id) AS max_race_id, COUNT(*) AS completed_cnt FROM races WHERE is_completed = 1"
-        ).fetchone()
-    max_race_id = (
-        (int(row["max_race_id"] or 0), int(row["completed_cnt"] or 0))
-        if row
-        else (0, 0)
-    )
-    cache_key = (
-        max_race_id,
-        days,
-        stake_cfg["bankroll_start"],
-        stake_cfg["lay_stake"],
-        stake_cfg["stake_mode"],
-        stake_cfg["stake_pct"],
-        stake_cfg["stake_floor"],
-        stake_cfg["stake_ceiling"],
-    )
-    cached = _WINDOW_PREVIEW_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+async def preview_rolling_window(
+    days: int = Query(default=14, ge=7, le=180),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    if not refresh:
+        saved = get_window_preview_cache(settings.db_path).get(str(days))
+        if isinstance(saved, dict) and saved.get("available"):
+            return {**saved, "from_cache": True}
 
     def _run_preview() -> dict[str, Any]:
         samples, _ = build_chronological_dataset(settings.db_path)
         return simulate_rolling_window_comparison(settings.db_path, samples, days)
 
     res = await asyncio.to_thread(_run_preview)
-    if len(_WINDOW_PREVIEW_CACHE) >= 32:
-        _WINDOW_PREVIEW_CACHE.clear()
-    _WINDOW_PREVIEW_CACHE[cache_key] = res
-    return res
+    if res.get("available"):
+        save_window_preview_entry(settings.db_path, days, res)
+    return {**res, "from_cache": False}
 
 
 @app.get("/api/dogs/search")
